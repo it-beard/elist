@@ -1,8 +1,8 @@
 {
   "updated": "2026-09-25",
   "checked": "2026-11-29",
-  "checkedAt": "2026-11-29T13:19:33.358Z",
-  "sourceError": "The operation was aborted due to timeout",
+  "checkedAt": "2026-11-29T22:40:58.387Z",
+  "sourceError": "fetch failed",
   "failingSince": "2026-10-22",
   "sourcePage": "https://www.mvd.gov.by/ru/news/8642",
   "sourceFiles": [
