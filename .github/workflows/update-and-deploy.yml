@@ -315,7 +315,7 @@ jobs:
           SITE_URL: https://elist.itbeard.com/
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       # include-hidden-files: ад v4 dot-файлы ў артэфакт не трапляюць, а нам патрэбны dist/.well-known/security.txt
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { name: '${{ env.PAGES_ARTIFACT }}', path: dist, include-hidden-files: true }
       # deploy-pages шукае артэфакт у спісе артэфактаў запуску праз 0,3–0,5 с пасля яго загрузкі, а спіс на баку GitHub
       # абнаўляецца не імгненна: 22 і 23.11.2026 ён вярнуў «0 артэфактаў», і публікацыя ўпала, хоць артэфакт быў на месцы.
