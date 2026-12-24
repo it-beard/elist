@@ -1,20 +1,20 @@
 {
-  "updated": "2026-12-23",
-  "checked": "2026-12-23",
-  "checkedAt": "2026-12-23T21:22:09.670Z",
+  "updated": "2026-12-24",
+  "checked": "2026-12-24",
+  "checkedAt": "2026-12-24T11:27:38.808Z",
   "sourceError": null,
   "sourcePage": "https://mediazonaby.com/article/2026/08/26/wanted_all",
   "sourceFile": "https://s3.zona.media/infographics/wanted/data_bel.json.br",
-  "sourceDate": "2026-12-23",
+  "sourceDate": "2026-12-24",
   "parse": {
     "skipped": 0,
-    "approx": 3022,
+    "approx": 3021,
     "out": 2960,
-    "fresh": 26
+    "fresh": 31
   },
-  "total": 6833,
+  "total": 6840,
   "removedTotal": 2964,
   "approx": 595,
-  "lastAdded": "2026-12-23",
-  "lastAddedCount": 5
+  "lastAdded": "2026-12-24",
+  "lastAddedCount": 7
 }

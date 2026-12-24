@@ -1,12 +1,12 @@
 {
-  "updated": "2026-12-23",
-  "checked": "2026-12-23",
-  "checkedAt": "2026-12-23T21:20:00.451Z",
+  "updated": "2026-12-24",
+  "checked": "2026-12-24",
+  "checkedAt": "2026-12-24T11:25:29.807Z",
   "sourceError": null,
   "fallback": false,
   "sourcePage": "https://mininform.gov.by/ru/respublikanskiy-spisok-ekstremistskikh-materialov-ru/",
-  "sourceFile": "https://mininform.gov.by/uploads/extrim/6b2a68cc502f54.33005139_spisok-ekstremistskix-materialov.doc",
-  "total": 6317,
-  "lastAdded": "2026-12-22",
-  "lastAddedCount": 5
+  "sourceFile": "https://mininform.gov.by/uploads/extrim/spisok-ekstremistskix-materialov.doc",
+  "total": 6323,
+  "lastAdded": "2026-12-24",
+  "lastAddedCount": 6
 }
