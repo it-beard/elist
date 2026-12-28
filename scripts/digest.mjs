@@ -5,7 +5,7 @@
  *
  * Пяць крыніц у адным дайджэсце, у кожнай сваё эмодзі (ICON) і назва (NAME): 📄 матэрыялы (суд),
  * 👥 экстрэмісцкія фарміраванні (хто прыняў рашэнне і від запісу), 👤 фізічныя асобы (артыкулы КК і суд;
- * дата нараджэння і адрас у канал не ідуць — яны на старонцы запісу), 🚫 пералік КДБ «датычных да тэрарыстычнай
+ * дата нараджэння і адрас у канал не ідуць), 🚫 пералік КДБ «датычных да тэрарыстычнай
  * дзейнасці» (стан справы і артыкулы; хто ёсць і ў пераліку МУС — спасылка вядзе на запіс МУС), 🔎 беларусы ў базе
  * вышуку РФ (ведамства-ініцыятар і рэгіён; год нараджэння ў канал не ідзе). Змяшаны дайджэст згрупаваны па спісах,
  * перад кожнай групай — кароткі падзагаловак з назвай спіса і колькасцю новых запісаў; у шапцы — разбіўка
@@ -49,9 +49,18 @@ export const shiftDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n
  * (editOf) не абвяшчаецца, калі яго папярэднюю версію ўжо дасылалі). Парадак — спіс (RANK), дата, месца ў спісе:
  * у змяшаным дайджэсце запісы аднаго спіса ідуць запар, адной групай пад сваім падзагалоўкам.
  */
-export const selectFresh = (db, sent, since) => db
-  .filter((x) => x.added && x.added >= since && !sent[x.id] && !(x.editOf && sent[x.editOf]))
-  .sort((a, b) => RANK[a.list] - RANK[b.list] || a.added.localeCompare(b.added) || (a.order ?? 0) - (b.order ?? 0));
+export function selectFresh(db, sent, since) {
+  const byId = new Map(db.map(x => [x.id, x]));
+  return db.filter(x => {
+    if (!x.added || x.added < since || x.removed || x.replacedBy || x.sourceVariants) return false;
+    const visited = new Set();
+    for (let id = x.id; id; id = byId.get(id)?.editOf) {
+      if (sent[id] || visited.has(id)) return false;
+      visited.add(id);
+    }
+    return true;
+  }).sort((a, b) => RANK[a.list] - RANK[b.list] || a.added.localeCompare(b.added) || (a.order ?? 0) - (b.order ?? 0));
+}
 
 /** Назва: адзін радок, без службовых хвастоў, абрэзаная; імя з базы вышуку — у звычайным рэгістры, а не ВЯЛІКІМІ. */
 export function title(x) {
@@ -84,7 +93,8 @@ function metaParts(x) {
  */
 export function entry(x, n, site) {
   const date = x.list === 't' ? x.since : x.date;
-  const metaLine = [date && dateShort(date), ...metaParts(x)].filter(Boolean).join(' · ');
+  // Надта доўгія звесткі пакідаем на старонцы запісу. Не рэжам HTML-сутнасці.
+  const metaLine = [date && esc(dateShort(date)), ...metaParts(x)].filter(s => s && s.length <= 600).join(' · ');
   return (
     `<blockquote>${ICON[x.list]} <b>${n}.</b> ${esc(title(x))}` +
     (metaLine ? `\n<i>${metaLine}</i>` : '') +
@@ -139,16 +149,18 @@ export function splitDigest(fresh, { header, footer, site, limit = LIMIT }) {
     return { id: x.id, html: first ? `${subheader(x.list, nBy[x.list])}\n\n${html}` : html };
   });
   const messages = [], ids = [];
+  const budget = limit - footer.length - 2 - ` (${fresh.length}/${fresh.length})`.length;
   let cur = header, curIds = [], count = 0;
   for (const b of blocks) {
     const next = `${cur}\n\n${b.html}`;
-    if (next.length > limit && count > 0) {
+    if (next.length > budget && count > 0) {
       messages.push(cur); ids.push(curIds);
       cur = `<i>Працяг дайджэста</i>\n\n${b.html}`; curIds = [b.id]; count = 1;
     } else { cur = next; curIds.push(b.id); count++; }
   }
   messages.push(`${cur}\n\n${footer}`); ids.push(curIds);
   if (messages.length > 1) messages.forEach((m, i) => { messages[i] = m.replace(/^(<i>Працяг дайджэста<\/i>)/, `<i>Працяг дайджэста (${i + 1}/${messages.length})</i>`); });
+  if (messages.some(m => m.length > limit)) throw new Error('Перавышаны ліміт даўжыні паведамлення');
   return { messages, ids };
 }
 

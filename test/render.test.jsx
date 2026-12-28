@@ -118,7 +118,7 @@ describe('рэндэр кампанентаў для трох спісаў (SSR,
       expect(a).toContain(`aria-label="${t.permalinkP}"`); // а значок капіявання застаецца
       expect(a).toContain('23.03.2022, 04.04.2025');
       expect(a).toContain('ст. 369 УК');
-      expect(a).toContain('Республика Беларусь, г. Минск');
+      expect(a).not.toContain('Республика Беларусь, г. Минск');
       expect(a).toContain(t.personNote.slice(0, 40));
       // даведка з пераліку («судзімасць не пагашана») не паказваецца — МУС не абнаўляе яе ў старых частках
       expect(a).not.toContain('Отбывает наказание');
@@ -181,7 +181,7 @@ describe('рэндэр кампанентаў для трох спісаў (SSR,
       expect(two).toContain('6 043');
       expect(two).not.toContain(t.facet.p);
     });
-    it(`${lang}: папярэджанне «не абнаўляецца» — з дня першага збою (failingSince) і з датай апошняй спробы, калі яна іншая`, () => {
+    it(`${lang}: папярэджанне пра збой праверкі — з дня першага збою (failingSince) і з датай апошняй спробы, калі яна іншая`, () => {
       // старая мета без failingSince — дата апошняй праверкі, як раней, і без дубля той жа даты
       expect(downDates(META.persons)).toEqual(['05.09.2026', '']);
       const persons = { ...META.persons, failingSince: '2026-09-03' };
@@ -206,24 +206,26 @@ describe('рэндэр кампанентаў для трох спісаў (SSR,
       expect(head).toContain(t.personsDown('05.09.2026'));
       expect(head).not.toMatch(/undefined/);
       expect(head).toContain(t.updated);
-      // у бачным тэксце толькі апошняе абнаўленне (асобы ад 05.09); падрабязнасці па кожным спісе — у папове
+      // у бачным тэксце апошняя ўдалая праверка (фарміраванні ад 03.09); падрабязнасці па кожным спісе — у папове
       // па націску (у SSR зачынены), без падвойнага title на абзацы і кнопцы
       expect(head).not.toContain('title="' + t.updatedTipHint.slice(0, 20));
       expect(head).toMatch(/<p class="sub">/);
       expect(head).toContain('class="updated-btn"');
       expect(head).toContain('aria-expanded="false"');
       expect(head).not.toContain('aria-describedby');
-      expect(head).toContain('dateTime="2026-09-05T14:04:18.967Z"');
-      expect(head).not.toContain(` · ${t.formationsChecked} <time`);
+      expect(head).not.toContain('dateTime="2026-09-05T14:04:18.967Z"');
+      expect(head).toContain('dateTime="2026-09-03T10:14:53.217Z"');
+      expect(head).toContain(` · ${t.formationsChecked} <time`);
       const { lists, latest } = listStamps(META, t, lang);
       expect(lists.map((x) => x.key)).toEqual(['m', 'f', 'p']);
       expect(lists.map((x) => x.label)).toEqual([t.updatedMaterials, t.formationsChecked, t.personsChecked]);
-      expect(latest.key).toBe('p');
-      expect(latest.iso).toBe('2026-09-05T14:04:18.967Z');
+      expect(latest.key).toBe('f');
+      expect(latest.iso).toBe('2026-09-03T10:14:53.217Z');
       expect(lists.every((x) => x.value && !/undefined/.test(x.value))).toBe(true);
       // без пазнак — пусты спіс, latest null; толькі матэрыялы — адзін радок
       expect(listStamps({}, t, lang)).toEqual({ lists: [], latest: null });
-      expect(listStamps({ updated: '2026-09-01' }, t, lang).latest).toMatchObject({ key: 'm', iso: '2026-09-01' });
+      expect(listStamps({ updated: '2026-09-01' }, t, lang).latest).toBeNull(); // вядомая толькі дата змены даных
+      expect(listStamps({ checked: '2026-09-01' }, t, lang).latest).toMatchObject({ key: 'm', iso: '2026-09-01' });
       const cons = render(lang, <Consequences open materials formations persons />);
       expect(cons).toContain('crime person');
       expect(cons).toContain('crime material');

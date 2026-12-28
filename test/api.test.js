@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createHash } from 'node:crypto';
 import { parseIndex } from '../src/lib/api.js';
 
 // Радок індэкса: [тып, суд, дата, дададзена, выдалена, назва, id, артыкул, editOf, replacedBy, спіс (0/1/2), № у крыніцы]
@@ -35,35 +36,93 @@ describe('parseIndex', () => {
   });
 });
 
-describe('fetchChunk — свежы перачытванне фрагмента', () => {
-  it('пасля несупадзення з індэксам фрагмент перачытваецца з сеткі адзін раз; clearChunks дазваляе зноў', async () => {
-    const { fetchChunk, clearChunks } = await import('../src/lib/api.js');
-    const calls = [];
-    globalThis.fetch = async (url, init) => { calls.push([url, init?.cache]); return { ok: true, json: async () => [{ id: `r${calls.length}` }] }; };
-    clearChunks();
-    const a = await fetchChunk(3);
-    expect(calls).toHaveLength(1);
-    expect(calls[0][1]).toBeUndefined();
-    // тры карткі адной старонкі адначасова просяць свежы фрагмент — адзін запыт з cache: 'reload', той жа promise
-    const [b, c, d] = await Promise.all([fetchChunk(3, true), fetchChunk(3, true), fetchChunk(3, true)]);
-    expect(calls).toHaveLength(2);
-    expect(calls[1][1]).toBe('reload');
+const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+const rows = [{ id: 'm1' }];
+const snapshot = { index: digest(IDX), chunks: [digest(rows)], meta: { updated: '2026-12-01' } };
+const json = data => new Response(JSON.stringify(data));
+
+async function setup() {
+  const versions = new Map();
+  const cache = {
+    match: async path => versions.get(path)?.clone(),
+    put: async (path, response) => versions.set(path, response),
+    keys: async () => [...versions.keys()].map(path => new Request(new URL(path, 'https://example.test/'))),
+    delete: async req => versions.delete(req.url.replace('https://example.test', '')),
+  };
+  vi.stubGlobal('caches', { open: async () => cache });
+  const network = vi.fn(async url => json(url.includes('snapshot') ? snapshot : url.includes('index') ? IDX : rows));
+  vi.stubGlobal('fetch', network);
+  return { ...await import('../src/lib/api.js'), network, versions };
+}
+
+describe('Здымак базы і афлайн-кэш', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('у кожнай версіі фрагмент у памяці адзін. Прымусовае абнаўленне таксама аб’ядноўвае запыты', async () => {
+    const { network, fetchChunk, clearChunks } = await setup();
+    const a = await fetchChunk(snapshot, 0);
+    expect(network).toHaveBeenCalledOnce();
+    expect(network.mock.calls[0][0]).toContain(snapshot.chunks[0]);
+    expect(network.mock.calls[0][1].cache).toBe('no-store');
+    const [b, c, d] = await Promise.all([1, 2, 3].map(() => fetchChunk(snapshot, 0, true)));
+    expect(network).toHaveBeenCalledTimes(2);
     expect(b).toBe(c); expect(c).toBe(d);
     expect(b).not.toBe(a);
-    // звычайны і свежы запыт цяпер аддаюць перачытаны фрагмент без сеткі
-    expect(await fetchChunk(3)).toBe(b);
-    expect(await fetchChunk(3, true)).toBe(b);
-    expect(calls).toHaveLength(2);
-    // індэкс перазагружаны — можна перачытаць зноў
+    expect(await fetchChunk(snapshot, 0)).toBe(b);
+    expect(await fetchChunk(snapshot, 0, true)).toBe(b);
     clearChunks();
-    await fetchChunk(3, true);
-    expect(calls).toHaveLength(3);
-    // няўдалы свежы запыт не блакуе паўтор
-    globalThis.fetch = async () => ({ ok: false, status: 503 });
+    await fetchChunk(snapshot, 0, true);
+    expect(network).toHaveBeenCalledTimes(3);
     clearChunks();
-    await expect(fetchChunk(4, true)).rejects.toThrow(/503/);
-    globalThis.fetch = async () => ({ ok: true, json: async () => [] });
-    await expect(fetchChunk(4, true)).resolves.toEqual([]);
-    delete globalThis.fetch;
+    network.mockResolvedValueOnce(new Response('', { status: 503 }));
+    await expect(fetchChunk(snapshot, 0, true)).rejects.toThrow(/503/);
+    await expect(fetchChunk(snapshot, 0, true)).resolves.toEqual(rows);
+  });
+
+  it('праверка зноў патрабуе сувязі, пачатковае адкрыццё пазначае запасную копію', async () => {
+    const { fetchDatabase, network, versions } = await setup();
+    expect(await fetchDatabase()).toMatchObject({ stored: true, offline: false, available: 0 });
+    expect(versions.size).toBe(2);
+    network.mockRejectedValue(new Error('offline'));
+    expect(await fetchDatabase()).toMatchObject({ stored: true, offline: true, meta: snapshot.meta });
+    await expect(fetchDatabase(true)).rejects.toThrow('offline');
+  });
+
+  it('новы здымак з чужым індэксам не псуе папярэдні і не змешвае даныя', async () => {
+    const { fetchDatabase, network, fetchChunk, versions } = await setup();
+    await fetchDatabase();
+    const other = { ...snapshot, index: digest({ ...IDX, chunk: 1 }), meta: { updated: '2026-12-02' } };
+    network.mockResolvedValueOnce(json(other));
+    await expect(fetchDatabase(true)).rejects.toThrow('Snapshot mismatch');
+    network.mockResolvedValueOnce(json([{ id: 'm1', name: 'changed' }]));
+    await expect(fetchChunk(snapshot, 0)).rejects.toThrow('Snapshot mismatch');
+    expect(versions.size).toBe(2);
+    network.mockRejectedValue(new Error('offline'));
+    expect((await fetchDatabase()).meta).toEqual(snapshot.meta);
+  });
+
+  it('па згодзе можна спампаваць усе фрагменты. Пасля змены версіі састарэлыя знікаюць', async () => {
+    const { saveAllChunks, fetchDatabase, fetchChunk, savedChunks, network, versions } = await setup();
+    const progress = vi.fn();
+    await fetchDatabase();
+    await saveAllChunks(snapshot, progress, new AbortController().signal);
+    expect(progress).toHaveBeenCalledWith(1);
+    expect(await savedChunks(snapshot)).toBe(1);
+    network.mockRejectedValue(new Error('offline'));
+    expect(await fetchChunk(snapshot, 0)).toEqual(rows);
+    const changed = { ...snapshot, chunks: [digest([{ id: 'new' }])] };
+    network.mockResolvedValueOnce(json(changed));
+    expect((await fetchDatabase(true)).available).toBe(0);
+    expect(versions.size).toBe(2);
+    await expect(fetchChunk(changed, 0)).rejects.toThrow('offline');
+  });
+
+  it('адмова кэша не ламае звычайны пошук і не абяцае афлайн-доступ', async () => {
+    const { fetchDatabase } = await setup();
+    vi.stubGlobal('caches', { open: async () => { throw new Error('denied'); } });
+    expect(await fetchDatabase()).toMatchObject({ stored: false, offline: false });
   });
 });

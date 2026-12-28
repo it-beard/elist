@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useLang } from '../hooks/useLang.jsx';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
-import { fmtDate, fmtTime } from '../lib/format.js';
+import { fmtLocalDate, fmtTime } from '../lib/format.js';
+import { saveAllChunks, savedChunks } from '../lib/api.js';
 import { ChevronIcon, CloseIcon, StarIcon } from './icons.jsx';
 
 /**
  * Спіс назірання: статус («супадзенняў няма» / «новыя супадзенні»),
  * запыты, праверка зноў, апавяшчэнні, ачыстка. Усё — толькі ў localStorage.
  */
-export default function WatchPanel({ watch, meta, refreshing, refreshError, checkedAt, onReload, onOpen, onClearAll, visible = true, renderControls }) {
+export default function WatchPanel({ watch, snapshot, stored, available, offline, refreshing, refreshError, checkedAt, onReload, onOpen, onClearAll, visible = true, renderControls }) {
   const { t, lang } = useLang();
   const { entries, checks, remove, notify, setNotify } = watch;
   const hits = checks.reduce((n, c) => n + c.matches.length, 0);
@@ -18,9 +19,9 @@ export default function WatchPanel({ watch, meta, refreshing, refreshError, chec
   // Пры першым наведванні панэль схаваная; далей стан памятаецца ў localStorage — і калі карыстальнік пераключыў
   // сам, і калі панэль раскрылася сама праз новыя супадзенні (тады яна застаецца адкрытай да яго рашэння).
   // auto — раскрыць адразу ў першым рэндэры, без мільгання, пакуль эфект не запіша стан.
-  const [stored, setStored] = useLocalStorage('watchOpen', false);
+  const [storedOpen, setStored] = useLocalStorage('watchOpen', false);
   const [auto, setAuto] = useState(() => visible && fresh > 0);
-  const open = auto || stored === true;
+  const open = auto || storedOpen === true;
   const toggleOpen = () => { setAuto(false); setStored((prev) => !(auto || prev === true)); };
   const opened = useRef(false);
   const panelId = useId();
@@ -35,7 +36,50 @@ export default function WatchPanel({ watch, meta, refreshing, refreshError, chec
   };
 
   const status = empty ? t.watchEmpty : fresh ? t.watchFresh(fresh) : hits ? t.watchHits(hits) : t.watchOk(entries.length);
-  const time = checkedAt ? fmtTime(checkedAt, lang) : '';
+  const [saving, setSaving] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [complete, setComplete] = useState(false);
+  const [shellReady, setShellReady] = useState(false);
+  const download = useRef(null);
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    const check = () => setShellReady(Boolean(sw?.controller));
+    check();
+    sw?.addEventListener('controllerchange', check);
+    return () => sw?.removeEventListener('controllerchange', check);
+  }, []);
+  useEffect(() => {
+    setFailed(false);
+    setSaving(false);
+    setComplete(stored && available === snapshot?.chunks.length);
+    return () => download.current?.abort();
+  }, [snapshot, stored, available]);
+  useEffect(() => {
+    if (!stored || !open || !snapshot) return;
+    let active = true;
+    savedChunks(snapshot).then(count => {
+      if (active && count === snapshot.chunks.length) setComplete(true);
+    });
+    return () => { active = false; };
+  }, [stored, open, snapshot]);
+  const save = async () => {
+    if (!confirm(t.saveCardsConfirm)) return;
+    const controller = new AbortController();
+    download.current = controller;
+    setSaving(true);
+    setProgress(0);
+    setFailed(false);
+    try {
+      await saveAllChunks(snapshot, setProgress, controller.signal);
+      if (!controller.signal.aborted) setComplete(true);
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      if (!controller.signal.aborted) setSaving(false);
+      controller.abort();
+    }
+  };
   const toggle = visible ? (
     <button type="button" className={`chip watch-toggle ${tone}`} aria-expanded={open} aria-controls={panelId} aria-label={`${t.watchTitle}: ${status}`} title={status} onClick={toggleOpen}>
       {tone === 'idle' ? <StarIcon /> : <span className="dot" aria-hidden="true">{tone === 'ok' ? '✓' : '!'}</span>}
@@ -52,7 +96,7 @@ export default function WatchPanel({ watch, meta, refreshing, refreshError, chec
         <div className="watch-head">
           <span className="watch-status">
             <strong>{status}</strong>
-            {meta && !empty && <small>{t.watchBase(fmtDate(meta.updated))}{time && ` · ${t.checkedAt(time)}`}</small>}
+            {checkedAt && <small>{t.checkedAt(`${fmtLocalDate(checkedAt)} ${fmtTime(checkedAt, lang)}`)}</small>}
           </span>
         </div>
         {visible && open && (
@@ -78,14 +122,22 @@ export default function WatchPanel({ watch, meta, refreshing, refreshError, chec
               </ul>
             )}
             <div className="watch-actions">
-              <button type="button" className="chip" disabled={refreshing} onClick={onReload}>{refreshing ? t.rechecking : t.recheck}</button>
+              <button type="button" className="chip" disabled={refreshing || saving} onClick={onReload}>{refreshing ? t.rechecking : t.recheck}</button>
+              {stored && shellReady && snapshot && !complete && (
+                <button type="button" className="chip save-cards" disabled={saving || offline || refreshing} onClick={save}>
+                  {saving ? t.saveProgress(progress, snapshot.chunks.length) : t.saveCards}
+                </button>
+              )}
               {notifSupported && !empty && (
                 <button type="button" className={`chip${notify ? ' on' : ''}`} aria-pressed={notify} disabled={denied} title={denied ? t.notifyDenied : undefined} onClick={toggleNotify}>
                   {notify ? t.notifyOn : t.notifyOff}
                 </button>
               )}
-              {!empty && <button type="button" className="chip danger" title={t.clearAllTitle} onClick={onClearAll}>{t.clearAll}</button>}
+              <button type="button" className="chip danger" title={t.clearAllTitle} onClick={onClearAll}>{t.clearAll}</button>
             </div>
+            {snapshot && (!stored || !shellReady) && <p className="hint">{t.saveUnavailable}</p>}
+            {complete && shellReady && <p className="hint" role="status">{t.saveComplete}</p>}
+            {failed && <p className="hint error" role="alert">{t.saveError}</p>}
             {refreshError && <p className="hint error">{t.recheckError(refreshError)}</p>}
             <p className="hint">{t.watchPrivacy}</p>
             <p className="hint travel-warn">⚠️ {t.travelWarn}</p>

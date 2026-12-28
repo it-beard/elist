@@ -118,3 +118,36 @@ describe('pairEdits — свой isEdit і maxPairs', () => {
     expect(pairEdits([a], [b, { id: 'd', name: 'x' }], same)).toEqual([]); // неадназначнасць
   });
 });
+
+describe('Засцярогі ад неадназначных і масавых змен', () => {
+  const today = '2026-09-10';
+  it('калі два старыя радкі пасуюць новаму, пара не ствараецца незалежна ад парадку', () => {
+    const a = rec(1), b = rec(2), n = rec(3);
+    expect(pairEdits([a, b], [n], () => true)).toEqual([]);
+    expect(pairEdits([b, a], [n], () => true)).toEqual([]);
+    expect(pairEdits([a, b], [n, rec(4)], (old, next) => old === a || next === n)).toEqual([]);
+  });
+  it('ліміт выбыццяў ад актыўных запісаў, пры памылцы зыходная база не змяняецца', () => {
+    const db = mergeList([], parsed(600), opts(today)).out;
+    db.slice(100).forEach(x => { x.removed = today; });
+    const copy = clone(db);
+    const src = parsed(79);
+    src[0].name = 'Новая назва';
+    expect(() => mergeList(db, src, opts(today))).toThrow(/21 запісаў знікла/);
+    expect(db).toEqual(copy);
+    expect(() => mergeList([db[0], db[0]], src, opts(today))).toThrow(/Паўторныя ID/);
+  });
+  it('ліміт новых запісаў улічвае вяртанні, люстэрка не перапісвае базу', () => {
+    const db = mergeList([], parsed(10), opts(today)).out;
+    db.slice(6).forEach(x => { x.removed = today; });
+    expect(() => mergeList(db, parsed(10), opts(today, { maxAdded: 3 }))).toThrow(/вярнулася 4/);
+    expect(mergeList(db, parsed(10), opts(today))).toMatchObject({ added: 0, restored: 4 });
+    expect(mergeList(db, [rec(1, { name: 'Старая назва' })], opts(today, { primary: false })).out).toEqual(db);
+  });
+  it('распазнаныя праўкі правяраюцца асобна', () => {
+    const db = mergeList([], parsed(100), opts(today)).out;
+    const source = parsed(100).map((x, i) => i < 21 ? { ...x, id: x.id + 'new' } : x);
+    const rules = opts(today, { maxPairs: 30, isEdit: (a, b) => a.name === b.name });
+    expect(() => mergeList(db, source, rules)).toThrow(/21 аўтаматычных замен/);
+  });
+});

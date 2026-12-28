@@ -10,10 +10,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import WordExtractor from 'word-extractor';
-import { CACHE_DIR, DATA_DIR, FORCE, UA, downloadBuffer, readJson, runMain, writeSourceError } from './common.mjs';
+import { CACHE_DIR, DATA_DIR, FORCE, getSource, readLocal, publicUrl, hash, writeJson, sourceHosts, downloadBuffer, readJson, runMain, writeSourceError } from './common.mjs';
 import { parseRows } from './parse.mjs';
 import { isEdit, mergeList } from './merge.mjs';
 
+import { manualState } from './source-policy.mjs';
+
+const hosts = sourceHosts('mininform.gov.by', 'www.mininform.gov.by', 'zviazda.by', 'www.zviazda.by');
 const DB_FILE = path.join(DATA_DIR, 'materials.json');
 const META_FILE = path.join(DATA_DIR, 'meta.json');
 // Крыніцы па парадку прыярытэту. Афіцыйная — Мінінфарм; Звязда — люстэрка, якое
@@ -32,9 +35,8 @@ const localFile = process.argv[2]; // неабавязкова: лакальны
 
 // ---------- крок 1: знайсці спасылкі на .doc ----------
 async function findDocUrls(pageUrl) {
-  const res = await fetch(pageUrl, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(PAGE_TIMEOUT) });
-  if (!res.ok) throw new Error(`Не ўдалося атрымаць старонку: HTTP ${res.status}`);
-  const html = await res.text();
+  const { buf } = await getSource(pageUrl, { timeout: PAGE_TIMEOUT, hosts });
+  const html = buf.toString('utf8');
   const links = [...html.matchAll(/href=["']([^"']+\.(?:docx?|rtf))["']/gi)].map((m) => m[1]);
   const urls = [...new Set(links.map((href) => new URL(href.replace(/&amp;/g, '&'), pageUrl).href))];
   if (!urls.length) throw new Error('На старонцы не знойдзена спасылак на .doc');
@@ -51,13 +53,13 @@ async function fetchBest(urls) {
   let best = null, lastErr;
   for (const url of urls) {
     try {
-      const { buf } = await downloadBuffer(url, { timeout: FILE_TIMEOUT });
+      const { buf } = await downloadBuffer(url, { hosts, timeout: FILE_TIMEOUT });
       const items = await parseDoc(buf);
-      console.log(`Разабрана запісаў: ${items.length} (${url})`);
+      console.log(`Разабрана запісаў: ${items.length} (${new URL(url).hostname})`);
       if (!best || items.length > best.items.length) best = { url, buf, items };
     } catch (e) {
       lastErr = e;
-      console.warn(`Не ўдалося ${url}: ${e.message}`);
+      console.warn(`Не ўдалося прачытаць дакумент`);
     }
   }
   if (!best) throw lastErr || new Error('няма файлаў');
@@ -88,7 +90,7 @@ async function main() {
   let primary = true; // лакальны файл лічым паўнавартаснай крыніцай
   let buf, parsed;
   if (localFile) {
-    buf = await fs.readFile(localFile);
+    buf = await readLocal(localFile);
     parsed = await parseDoc(buf);
   } else {
     try {
@@ -107,30 +109,33 @@ async function main() {
   if (parsed.length < 100) throw new Error('Занадта мала запісаў — магчыма, змяніўся фармат файла');
 
   await fs.mkdir(DATA_DIR, { recursive: true });
-  const db = await readJson(DB_FILE, []);
+  const db = await readJson(DB_FILE);
+  const meta = await readJson(META_FILE);
+  const latest = rows => rows.reduce((d, x) => !x.removed && x.date > d ? x.date : d, '');
+  if (latest(parsed) < latest(db)) throw new Error('Састарэлы файл матэрыялаў');
+  if (localFile && latest(parsed) === latest(db) && hash(buf) !== meta.fileHash) {
+    throw new Error('Не пацверджана дата лакальнага файла матэрыялаў');
+  }
   // Зліццё (merge.mjs): новыя — added = today; зніклыя пазначаюцца толькі для асноўнай крыніцы (запасное люстэрка
   // можа быць старэйшым за базу); «зніклы» + «новы» з тым жа судом і амаль той жа назвай — праўка тэксту: новы
   // наследуе дату з’яўлення (не ідзе ў Telegram/RSS/«Новае»), стары вядзе на новы (replacedBy).
-  const { out, added, removed, edits, initial } = mergeList(db, parsed, { today, force: FORCE, maxAdded: MAX_ADDED, isEdit, minRemoved: 50, primary });
-  for (const [old, rec] of edits) console.log(`Праўка запісу ${old.id} → ${rec.id}: ${rec.name.replace(/\s+/g, ' ').slice(0, 90)}`);
-  await fs.writeFile(DB_FILE, JSON.stringify(out));
+  const { out, added, removed, restored, edited, edits, initial } = mergeList(db, parsed, { today, force: FORCE, maxAdded: MAX_ADDED, isEdit, minRemoved: 50, primary, fields: primary ? ['type', 'name', 'court', 'date'] : null });
+  await writeJson(DB_FILE, out);
 
-  const meta = await readJson(META_FILE, {});
   const newMeta = {
-    updated: today,
-    checked: today,
-    checkedAt: now, // поўны час апошняй праверкі крыніцы — паказваецца ў шапцы сайта
-    sourceError: null,
+    updated: added || removed || restored || edited || edits.length || !meta.updated ? today : meta.updated,
+    ...manualState(meta, now, Boolean(localFile)),
+    ...(!primary ? { lastSuccessAt: meta.lastSuccessAt || null, mirrorCheckedAt: now } : {}),
     fallback: !primary, // узятая запасная крыніца — сайт папярэджвае, што база можа адставаць
     sourcePage,
-    sourceFile: sourceUrl,
+    sourceFile: localFile ? null : publicUrl(sourceUrl), fileHash: hash(buf),
     total: out.filter((x) => !x.removed).length,
     lastAdded: added && !initial ? today : meta.lastAdded || null,
     lastAddedCount: initial ? 0 : added || meta.lastAddedCount || 0,
   };
-  await fs.writeFile(META_FILE, JSON.stringify(newMeta, null, 2));
+  await writeJson(META_FILE, newMeta, true);
   console.log(`Дададзена новых: ${added}, выпраўлена: ${edits.length}, знікла з крыніцы: ${removed}, усяго ў базе: ${out.length}`);
 }
 
-// збой засцярог ці разбору — exit 1 (джоб падае, alert.mjs failed скажа адміну); meta.json пры гэтым не кранаем
-runMain(import.meta.url, main);
+// збой засцярог ці разбору — exit 1 (джоб падае, alert.mjs failed скажа адміну); папярэдняя база застаецца
+runMain(import.meta.url, main, { metaFile: localFile ? null : META_FILE });

@@ -2,13 +2,13 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { readXlsxSheets, xlsxModified, excelDate } from '../scripts/xlsx.mjs';
+import { unzip, readXlsxSheets, xlsxModified, excelDate } from '../scripts/xlsx.mjs';
 import { birthText, isTerrorEdit, mergeTerror, parseTerror, splitTranslit, terrorId } from '../scripts/parse-terror.mjs';
-import { botInboxFiles, downloadSource, isFreshPost, parseChannelPreview, parseListDate, pickPost, postDate } from '../scripts/update-terror.mjs';
+import { inboxDate, pinnedFile, forwardFile, previewStatus, officialFile, versionOf, botInboxFiles, downloadSource, isFreshPost, parseChannelPreview, parseListDate, pickPost, postDate } from '../scripts/update-terror.mjs';
 import { CHUNK, chunkRecord, dict, feed, foldTerror, indexRow, linkLists, publicMeta } from '../scripts/index-rows.mjs';
 import { ICON, NAME, RANK, buildDigest, digestHeader, entry, selectFresh, subheader } from '../scripts/digest.mjs';
 import { sourceMessages } from '../scripts/alert-logic.mjs';
-import { TERROR_MARK, UN_BASIS, similarBirth, terrorStatus, terrorTypeLabel } from '../src/lib/terror.js';
+import { TERROR_MARK, UN_BASIS, sameBirth, terrorStatus, terrorTypeLabel } from '../src/lib/terror.js';
 import { PERSON_SERIES, extractArticles } from '../src/lib/person.js';
 import { parseIndex } from '../src/lib/api.js';
 import { countByList, search } from '../src/lib/search.js';
@@ -94,13 +94,15 @@ describe('terror.js — агульная логіка', () => {
     expect(terrorStatus('Обвиняется по ст. 289 УК')).toBe('charged');
     expect(terrorStatus(VERDICT('ст. 130'))).toBe('verdict');
     expect(terrorStatus('')).toBe('other');
-    expect(similarBirth('11.07.1986', '11.06.1986')).toBe(true);   // памылка ў месяцы
-    expect(similarBirth('29.09.1989', '29.09.2025')).toBe(true);   // памылка ў годзе
-    expect(similarBirth('24.06.2006', '24.09.2006')).toBe(true);
-    expect(similarBirth('01.01.1990', '02.02.1990')).toBe(false);  // супадае толькі год
-    expect(similarBirth('01.01.1990', '01.01.1990')).toBe(true);
-    expect(similarBirth('', '01.01.1990')).toBe(false);
-    expect(similarBirth('1984', '1984')).toBe(true);
+    expect(sameBirth('11.07.1986', '11.06.1986')).toBe(false);   // памылка ў месяцы
+    expect(sameBirth('29.09.1989', '29.09.2025')).toBe(false);   // памылка ў годзе
+    expect(sameBirth('24.06.2006', '24.09.2006')).toBe(false);
+    expect(sameBirth('01.01.1990', '02.02.1990')).toBe(false);  // супадае толькі год
+    expect(sameBirth('01.01.1990', '01.01.1990')).toBe(true);
+    expect(sameBirth('31.02.1990', '31.02.1990')).toBe(false);
+    expect(sameBirth('29.02.2000', '29.02.2000')).toBe(true);
+    expect(sameBirth('', '01.01.1990')).toBe(false);
+    expect(sameBirth('1984', '1984')).toBe(false);
     expect(terrorTypeLabel(['289'])).toBe('Террорист (перечень КГБ) тэрарыст terrorist · ст. 289 УК');
     expect(terrorTypeLabel([])).toBe('Террорист (перечень КГБ) тэрарыст terrorist');
     expect(TERROR_MARK).toMatch(/тэрарыст/);
@@ -185,17 +187,17 @@ describe('mergeTerror — зліццё з базай і версія перал�
     expect(by('Путило')).toMatchObject({ num: 726, edited: '2026-09-25', added: null });
     expect(by('Путило').since).toBeUndefined();
   });
-  it('выпраўленае імя пры той жа даце ці выпраўленая дата пры тым жа імені — праўка, а не новы чалавек; наследуе since', () => {
+  it('праўка імя наследуе since толькі пры поўным супадзенні даты нараджэння', () => {
     const db = clone(mergeTerror([], parsed(), { today: '2026-09-15' }).out);
     db.find((x) => x.name.startsWith('Попок')).since = '2026-08-19';
     const fixed = clone(PERSONS); fixed[3][1] = 'Попок Артур Викторовичь'; fixed[5][4] = serial('1968-09-21');
     const r = mergeTerror(db, parseTerror(readXlsxSheets(makeXlsx({ persons: fixed }))), { today: '2026-09-25', listDate: '2026-09-24' });
-    expect(r).toMatchObject({ added: 0, removed: 0 });
-    expect(r.edits).toHaveLength(2);
+    expect(r).toMatchObject({ added: 1, removed: 1 });
+    expect(r.edits).toHaveLength(1);
     const popok = r.out.find((x) => x.name === 'Попок Артур Викторовичь');
     expect(popok).toMatchObject({ added: null, since: '2026-08-19', edited: '2026-09-25' });
     expect(popok.editOf).toBeTruthy();
-    expect(isTerrorEdit({ name: 'Иванов Иван', birth: '01.01.1990' }, { name: 'Иванов Иван', birth: '02.01.1990' })).toBe(true);
+    expect(isTerrorEdit({ name: 'Иванов Иван', birth: '01.01.1990' }, { name: 'Иванов Иван', birth: '02.01.1990' })).toBe(false);
     expect(isTerrorEdit({ name: 'Иванов Иван', birth: '01.01.1990' }, { name: 'Петров Петр', birth: '01.01.1990' })).toBe(false);
     expect(isTerrorEdit({ name: 'Иванов Иван', birth: '' }, { name: 'Иванов Иван', birth: '01.01.1990' })).toBe(false);
   });
@@ -298,28 +300,54 @@ const mvd = (id, name, birth, extra = {}) => ({ id, list: 'p', num: 10, name, tr
 const kgb = (id, name, birth, extra = {}) => ({ id, list: 't', num: 700, name, translit: 'Y', aka: '', citizenship: 'Республика Беларусь', birth, address: 'г. Минск', basis: 'Обвиняется по ст. 289 Уголовного кодекса Республики Беларусь', articles: ['289'], info: '', added: null, order: 0, ...extra });
 const wantedRec = { id: 'w1', list: 'w', name: 'ПОПОК АРТУР ВИКТОРОВИЧ', year: 1969, nationality: 'БЕЛАРУС', region: 'Гродненская область', agency: 'КГБ', date: '2025-01-10', before: '', first: '', category: '', rf: '', added: null, order: 0 };
 const makeDb = () => [
-  mvd('p1', 'Спариш Сергей Сергеевич', '11.06.1986'),
+  mvd('p1', 'Спариш Сергей Сергеевич', '11.07.1986'),
   mvd('p2', 'Иванов Иван Иванович', '01.01.1990'),
   mvd('p3', 'Иванов Иван Иванович', '01.01.1990', { removed: '2026-01-01' }),
   { ...wantedRec },
-  kgb('t1', 'Спариш Сергей Сергеевич', '11.07.1986', { since: '2026-09-11', added: '2026-09-15' }),   // той жа чалавек, памылка ў месяцы
+  kgb('t1', 'Спариш Сергей Сергеевич', '11.07.1986', { since: '2026-09-11', added: '2026-09-15' }),   // імя і дата нараджэння супадаюць
   kgb('t2', 'Попок Артур Викторович', '05.05.1969'),                                                // яго няма ў пераліку МУС
   kgb('t3', 'Иванов Иван Иванович', '01.01.1990', { removed: '2026-09-15' }),                       // выбыў — не ўліваецца
 ];
 
 describe('foldTerror + linkLists', () => {
+  it('пры непаўной ці рознай даце нараджэння і неадназначнасці пара не ствараецца', () => {
+    const name = 'Тест Тест Тестович';
+    const p = mvd('p', name, '11.07.1986');
+    const t = kgb('t', name, p.birth);
+    for (const birth of ['11.06.1986', '11.07.1987', '', '1986']) {
+      expect(foldTerror([p, { ...t, birth }])).toBe(0);
+    }
+    expect(foldTerror([{ ...p, birth: '1986' }, { ...t, birth: '1986' }])).toBe(0);
+    const stats = {};
+    expect(foldTerror([p, t, { ...p, id: 'other' }], stats)).toBe(0);
+    expect(stats).toEqual({ ambiguous: 1, unmatchedBirth: 0 });
+    expect(foldTerror([p, { ...t, birth: '01.01.1986' }], stats)).toBe(0);
+    expect(stats).toEqual({ ambiguous: 0, unmatchedBirth: 1 });
+    expect(foldTerror([p, t, { ...t, id: 'other' }])).toBe(0);
+  });
+  it('варыянты імя і транслітарацыі з КДБ захоўваюцца ў бачным радку МУС', () => {
+    const db = makeDb();
+    Object.assign(db[4], { translit: 'EXAMPLE', aka: 'Варыянт' });
+    foldTerror(db);
+    const dicts = { types: dict(), courts: dict() };
+    const h = indexRow(db[0], dicts)[5];
+    expect(h).toContain(normalizeCompact('EXAMPLE'));
+    expect(h).toContain(normalizeCompact('Варыянт'));
+    expect(chunkRecord(db[0]).kgb).toMatchObject({ translit: 'EXAMPLE', aka: 'Варыянт' });
+  });
   it('улівае жывы запіс КДБ у жывы запіс МУС пра таго ж чалавека; іншыя застаюцца самастойнымі; крос-спасылкі з вышукам', () => {
     const db = makeDb();
     expect(foldTerror(db)).toBe(1);
     const by = (id) => db.find((x) => x.id === id);
     expect(by('t1').mergedInto).toBe('p1');
-    expect(by('p1').kgb).toEqual({ id: 't1', num: 700, basis: by('t1').basis, articles: ['289'], status: 'charged', since: '2026-09-11' });
+    expect(by('p1').kgb).toEqual({ id: 't1', num: 700, basis: by('t1').basis, translit: 'Y', articles: ['289'], status: 'charged', since: '2026-09-11' });
     expect(by('t2').mergedInto).toBeUndefined();
     expect(by('t3').mergedInto).toBeUndefined();
     expect(by('p2').kgb).toBeUndefined();
     expect(linkLists(db)).toBe(1);
     expect(by('t2').also).toEqual(['w1']);
     expect(by('w1').also).toEqual(['t2']);
+    expect(chunkRecord(by('w1')).alsoSources).toEqual(['t']);
     expect(by('t1').also).toBeUndefined();
     // паўторны выклік пасля змены стану — старыя сувязі не застаюцца
     by('t1').removed = '2026-10-01';
@@ -363,7 +391,7 @@ describe('індэкс і фрагменты для запісаў КДБ', () =
     expect(ids(search(idx.items, ['тэрарыст']))).toEqual(['p1', 't3', 't2']);
     expect(ids(search(idx.items, ['террорист']))).toEqual(['p1', 't3', 't2']);
     expect(ids(search(idx.items, [normalizeCompact('terrorist')]))).toEqual(['p1', 't3', 't2']); // запыт нармалізуецца, як у parseQuery: лацінская i → і
-    expect(ids(search(idx.items, ['289']))).toEqual(['t3', 't2']);
+    expect(ids(search(idx.items, ['289']))).toEqual(['p1', 't3', 't2']);
     expect(ids(search(idx.items, ['спариш']))).toEqual(['p1']);
     expect(ids(search(idx.items, ['спариш'], { merged: true })).sort()).toEqual(['p1', 't1']);
     expect(ids(search(idx.items, [], { list: 'p' }))).toEqual(['p3', 'p2', 'p1', 't3', 't2']); // без улінутага t1; спачатку з датай, потым па месцы ў індэксе
@@ -383,7 +411,7 @@ describe('індэкс і фрагменты для запісаў КДБ', () =
     expect(dailyCounts([{ date: '2026-09-11', art: 'terror' }, { date: '2026-09-11', art: 'protest' }], PERSON_SERIES)).toEqual([[Date.parse('2026-09-11'), [1, 0, 0, 1, 0]]]);
   });
   it('фрагменты: запіс КДБ як асоба з src, станам справы і mergedInto; запіс МУС — з kgb; публічная мета з terror', () => {
-    expect(chunkRecord(db[4])).toEqual({ id: 't1', list: 'p', src: 'kgb', num: 700, name: 'Спариш Сергей Сергеевич', translit: 'Y', aka: '', citizenship: 'Республика Беларусь', birth: '11.07.1986', basis: db[4].basis, articles: ['289'], status: 'charged', address: 'г. Минск', info: '', since: '2026-09-11', mergedInto: 'p1', also: undefined });
+    expect(chunkRecord(db[4])).toEqual({ id: 't1', list: 'p', src: 'kgb', num: 700, name: 'Спариш Сергей Сергеевич', translit: 'Y', aka: '', citizenship: 'Республика Беларусь', birth: '11.07.1986', basis: db[4].basis, articles: ['289'], status: 'charged', since: '2026-09-11', mergedInto: 'p1', also: undefined });
     expect(chunkRecord(db[0]).kgb).toEqual(db[0].kgb);
     expect(chunkRecord(db[1])).not.toHaveProperty('kgb', expect.anything());
     expect(JSON.stringify(chunkRecord(db[1]))).not.toContain('kgb');
@@ -441,7 +469,7 @@ describe('дайджэст і алерты для пераліку КДБ', () =
 
 // ---------- рэндэр (SSR, абедзве мовы) ----------
 const RECORDS = {
-  0: { id: 'p1', list: 'p', num: 10, name: 'Спариш Сергей Сергеевич', translit: 'SPARYSH SIARHEI', citizenship: 'Республика Беларусь', birth: '11.06.1986', basis: 'Вступивший в законную силу приговор суда', articles: ['342'], included: '27.05.2022', date: '2022-05-27', address: 'г. Минск', part: 1, kgb: { id: 't1', num: 700, basis: 'Обвиняется по ст. 289 Уголовного кодекса Республики Беларусь', articles: ['289'], status: 'charged', since: '2026-09-11' } },
+  0: { id: 'p1', list: 'p', num: 10, name: 'Спариш Сергей Сергеевич', translit: 'SPARYSH SIARHEI', citizenship: 'Республика Беларусь', birth: '11.07.1986', basis: 'Вступивший в законную силу приговор суда', articles: ['342'], included: '27.05.2022', date: '2022-05-27', address: 'г. Минск', part: 1, kgb: { id: 't1', num: 700, basis: 'Обвиняется по ст. 289 Уголовного кодекса Республики Беларусь', articles: ['289'], status: 'charged', since: '2026-09-11' } },
   1: { id: 't1', list: 'p', src: 'kgb', num: 700, name: 'Спариш Сергей Сергеевич', translit: 'SPARYSH SIARHEI', aka: '', citizenship: 'Республика Беларусь', birth: '11.07.1986', basis: 'Обвиняется по ст. 289 Уголовного кодекса Республики Беларусь', articles: ['289'], status: 'charged', address: 'г. Минск', info: '', since: '2026-09-11', mergedInto: 'p1' },
   2: { id: 't2', list: 'p', src: 'kgb', num: 729, name: 'Попок Артур Викторович', translit: 'POPOK ARTHUR', aka: 'Попок Артур', citizenship: 'Республика Беларусь', birth: '05.05.1969', basis: 'Обвиняется по ст. 289 Уголовного кодекса Республики Беларусь', articles: ['289'], status: 'charged', address: 'Гродненская обл.', info: 'даведка', also: ['w1'] },
   3: { id: 'p2', list: 'p', num: 11, name: 'Иванов Иван Иванович', translit: 'IVANOU IVAN', citizenship: '', birth: '01.01.1990', basis: 'прысуд', articles: [], included: '', date: '', address: '' },
@@ -487,7 +515,7 @@ describe('рэндэр пераліку КДБ у спісе асоб (SSR, аб
       expect(t2).toContain('POPOK ARTHUR · Попок Артур');
       expect(t2).toContain(`${t.born} 05.05.1969 · Республика Беларусь`);
       expect(t2).toContain('Обвиняется по ст. 289');
-      expect(t2).toContain(`href="#/r/w1">↔ ${t.alsoInWanted}`);
+      expect(t2).toContain(`href="#/r/w1">↔ ${t.possibleWanted}`);
       expect(t2).toContain(`href="#/r/t2">${t.openRec}</a>`); // без даты — спасылка «Адкрыць запіс»
       expect(t1).toContain(`class="mvd" href="#/r/p1">↔ ${t.alsoInPersons}</a>`);
       expect(t1).toContain(`title="${t.sinceTitle}">11.09.2026</a>`);
@@ -497,7 +525,9 @@ describe('рэндэр пераліку КДБ у спісе асоб (SSR, аб
       const t2 = render(lang, <RecordPage id="t2" items={ITEMS} chunkSize={200} watch={watch} meta={META} />);
       expect(t2).not.toMatch(/undefined|\[object Object\]|NaN/);
       expect(t2).toContain(t.recTitleT);
-      for (const k of [t.recBirth, t.recCitizenship, t.recArticles, t.recStatusT, t.recAddressP, t.recAliases, t.recInfo, t.recNumT, t.recSinceT, t.recSourceT]) expect(t2).toContain(`<dt>${k}</dt>`);
+      expect(t2).not.toContain('Гродненская обл.');
+      expect(t2).not.toContain('<dd>даведка</dd>');
+      for (const k of [t.recBirth, t.recCitizenship, t.recArticles, t.recStatusT, t.recAliases, t.recNumT, t.recSinceT, t.recSourceT]) expect(t2).toContain(`<dt>${k}</dt>`);
       expect(t2).toContain(`<dd>${t.statusT.charged}</dd>`);
       expect(t2).toContain('<dd>№729</dd>');
       expect(t2).toContain(`<dd>${t.recSinceUnknown}</dd>`);
@@ -539,4 +569,78 @@ describe('рэндэр пераліку КДБ у спісе асоб (SSR, аб
       expect(fresh).toContain(`↔ ${t.alsoInPersons}`); // улінуты запіс бачны ў «Новым» са спасылкай
     });
   }
+});
+
+describe('КДБ — пацверджанне версіі', () => {
+  const post = { id: 85, text: 'Пералік ад 11.12.2026' };
+  const old = { sourceDate: '2026-11-10' };
+  const document = { file_id: 'file', file_name: 'list.xlsx', file_size: 20 };
+  const channel = { type: 'channel', username: 'KGB_BY_channel' };
+
+  it('памятае анонс пры паўторы, збоі прэв’ю і больш старым допісе', () => {
+    const meta = { ...old, ...previewStatus(old, post) };
+    expect(meta).toMatchObject({ pendingImport: true, availablePost: 85, availableDate: '2026-12-11' });
+    for (const p of [post, null, { id: 82, text: 'ад 20.11.2026' }]) {
+      expect(previewStatus(meta, p)).toEqual(previewStatus(old, post));
+    }
+    expect(previewStatus({ ...meta, sourceDate: meta.availableDate }, null).pendingImport).toBe(false);
+  });
+
+  it('правярае дату захавання, дату публікацыі і паўторны хэш', () => {
+    const file = makeXlsx(), now = '2026-12-28';
+    const version = versionOf(file, '2026-09-12', {}, now);
+    expect(versionOf(file, '2026-09-12', version, now)).toEqual(version);
+    expect(() => versionOf(file, '2026-09-13', version, now)).toThrow();
+    expect(() => versionOf(makeXlsx({ persons: [HEAD] }), '2026-09-12', version, now)).toThrow();
+    expect(() => versionOf(file, '2026-12-11', old, now)).toThrow();
+    expect(() => versionOf(file, '2026-09-11', old, now)).toThrow();
+    expect(() => versionOf(file, null, {}, '2026-09-10')).toThrow();
+    expect(() => versionOf(makeXlsx({ modified: '' }), null, {}, now)).toThrow();
+    expect(inboxDate('file-11.12.2026.xlsx')).toBe('2026-12-11');
+    expect(inboxDate('2026-12-11.xlsx')).toBe('2026-12-11');
+    expect(() => inboxDate('2026-02-29.xlsx')).toThrow();
+  });
+
+  it('спыняе разбор архіва паводле колькасці і агульнага памеру', () => {
+    const file = makeXlsx();
+    expect(() => unzip(file, { maxEntries: 4 })).toThrow(/шмат файлаў/);
+    const total = [...unzip(file).values()].reduce((s, b) => s + b.length, 0);
+    expect(() => unzip(file, { maxBytes: total - 1 })).toThrow(/вялікі/);
+    expect(unzip(file, { maxBytes: total }).size).toBe(6);
+  });
+
+  it('выбірае адназначны файл на афіцыйнай старонцы', () => {
+    const link = '<a href="/ru/a.xlsx">Перечень</a>';
+    expect(officialFile(link + link)).toBe('https://www.kgb.by/ru/a.xlsx');
+    expect(() => officialFile(link + link.replace('a.xlsx', 'b.xlsx'))).toThrow();
+    expect(() => officialFile('')).toThrow();
+  });
+
+  it('правярае замацаваны допіс без перасылкі і прапускае чужы допіс', async () => {
+    const call = vi.fn(async () => ({ ...channel, pinned_message: { message_id: 85, document } }));
+    const download = vi.fn(async () => Buffer.from('ok'));
+    expect(await pinnedFile(post, call, download)).toMatchObject({ listDate: '2026-12-11' });
+    expect(call).toHaveBeenCalledWith('getChat', { chat_id: '@KGB_BY_channel' });
+    await expect(pinnedFile({ ...post, id: 86 }, call, download)).rejects.toThrow();
+    expect(download).toHaveBeenCalledTimes(1);
+  });
+
+  it('перасылка толькі ў прыватны чат з праверкай арыгінальнага допісу', async () => {
+    const call = vi.fn(async () => ({ document, forward_origin: { message_id: 85, chat: channel } }));
+    const download = vi.fn(async () => Buffer.from('ok'));
+    await expect(forwardFile(post, '-1', call, download)).rejects.toThrow();
+    expect(call).not.toHaveBeenCalled();
+    expect(await forwardFile(post, '1', call, download)).toMatchObject({ sourceUrl: 'https://t.me/KGB_BY_channel/85' });
+    await expect(forwardFile({ ...post, id: 84 }, '1', call, download)).rejects.toThrow();
+    expect(download).toHaveBeenCalledTimes(1);
+  });
+
+  it('адно нагадванне за тыдзень і асобнае паведамленне пра імпарт', () => {
+    const prevT = { ...old, ...previewStatus(old, post), checked: '2026-12-14' };
+    const curT = { ...prevT, checked: '2026-12-21' };
+    expect(sourceMessages({ curT, prevT: old })[0]).toContain('/85');
+    expect(sourceMessages({ curT, prevT })).toHaveLength(1);
+    expect(sourceMessages({ curT, prevT: curT })).toEqual([]);
+    expect(sourceMessages({ curT: { sourceDate: '2026-12-11' }, prevT })[0]).toContain('Імпартаваны');
+  });
 });

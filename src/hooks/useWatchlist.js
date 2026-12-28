@@ -1,7 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useLocalStorage } from './useLocalStorage.js';
-import { checkWatchlist, watchTokens } from '../lib/watch.js';
-import { search } from '../lib/search.js';
+import { checkWatchlist, watchMatches } from '../lib/watch.js';
 
 const norm = (q) => q.trim();
 
@@ -29,9 +28,10 @@ export const withEntry = (list, entry) => (list.some((e) => e.q === entry.q) ? l
 /** Пазначыць супадзенні запыту бачанымі. Нічога не змянілася — вяртае той самы масіў, інакш эфект у App зацыкліцца. */
 export function withSeen(list, q, ids) {
   const e = list.find((x) => x.q === q);
-  const seen = Array.isArray(e?.seen) ? e.seen : [];
-  const same = e && seen.length === ids.length && ids.every((id) => seen.includes(id));
-  return !e || same ? list : list.map((x) => (x.q === q ? { ...x, seen: ids } : x));
+  if (!e) return list;
+  const seen = new Set(Array.isArray(e.seen) ? e.seen : []);
+  if (seen.size === ids.length && ids.every((id) => seen.has(id))) return list;
+  return list.map((x) => (x.q === q ? { ...x, seen: ids } : x));
 }
 
 /** Спіс назірання — толькі ў localStorage гэтага браўзера. */
@@ -45,12 +45,11 @@ export function useWatchlist(items) {
   const checks = useMemo(() => (items ? checkWatchlist(items, entries) : []), [items, entries]);
 
   const has = useCallback((q) => entries.some((e) => e.q === norm(q)), [entries]);
-  /** Дадаць запыт; бягучыя супадзенні адразу лічацца бачанымі. */
-  /** Бачанымі лічым тое, што панэль сама знойдзе па гэтым запыце (а не вынікі магчыма састарэлага пошуку). */
+  /** Адразу пазначаем бачанымі ўсе бягучыя супадзенні з панэлі назірання. */
   const add = useCallback((q) => {
     const v = norm(q);
     if (!v) return;
-    const seen = items ? search(items, watchTokens(v)).map((m) => m.id) : [];
+    const seen = items ? watchMatches(items, v).map((m) => m.id) : [];
     setEntries((list) => withEntry(list, { q: v, seen, at: new Date().toISOString().slice(0, 10) }));
   }, [setEntries, items]);
   const remove = useCallback((q) => setEntries((list) => list.filter((e) => e.q !== q)), [setEntries]);

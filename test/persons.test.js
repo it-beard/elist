@@ -147,13 +147,13 @@ describe('findPersonDocs', () => {
   it('бярэ .doc з подпісам пра грамадзян у парадку частак, xlsx і іншыя .doc не чапае', () => {
     const html = `<a href="/uploads/news/8642/bbb.xlsx">Перечень организаций, формирований, индивидуальных предпринимателей_03.09.2026</a>
       <a href="/uploads/news/8642/p2.doc"><span>Перечень граждан Республики Беларусь, иностранных граждан или лиц без гражданства, причастных к экстремистской деятельности. Часть 2</span></a>
-      <a href="/uploads/news/8642/p4.doc">Перечень граждан … причастных к экстремистской деятельности_ 04.09.2026. Часть 4</a>
+      <a href="/uploads/news/8642/p3.doc">Перечень граждан … причастных к экстремистской деятельности_ 04.09.2026. Часть 3</a>
       <a href="/uploads/news/8642/p1.doc">Перечень граждан Республики Беларусь, иностранных граждан или лиц без гражданства, причастных к экстремистской деятельности. Часть 1</a>
       <a href="/uploads/news/8642/other.doc">Нешта іншае</a>`;
     expect(findPersonDocs(html, page).map((d) => d.url)).toEqual([
       'https://www.mvd.gov.by/uploads/news/8642/p1.doc',
       'https://www.mvd.gov.by/uploads/news/8642/p2.doc',
-      'https://www.mvd.gov.by/uploads/news/8642/p4.doc',
+      'https://www.mvd.gov.by/uploads/news/8642/p3.doc',
     ]);
   });
   it('без нумара часткі — як на старонцы; без падыходных .doc — памылка', () => {
@@ -178,9 +178,9 @@ describe('partsProblem — засцярогі па частках', () => {
 
 describe('праўкі ў крыніцы (pairPersonEdits)', () => {
   const old = { id: 'a', name: 'Ковалевский Николай Николаевич', birth: '14.10.1983', date: '2022-03-23' };
-  it('выпраўленае імя пры той жа даце нараджэння ці выпраўленая дата пры тым жа імені — праўка', () => {
+  it('праўка імя патрабуе поўнага супадзення даты нараджэння', () => {
     expect(isPersonEdit(old, { id: 'b', name: 'Ковалевский Николай Никалаевич', birth: '14.10.1983', date: '2022-03-23' })).toBe(true);
-    expect(isPersonEdit(old, { id: 'c', name: 'Ковалевский Николай Николаевич', birth: '14.10.1984', date: '2022-03-23' })).toBe(true);
+    expect(isPersonEdit(old, { id: 'c', name: 'Ковалевский Николай Николаевич', birth: '14.10.1984', date: '2022-03-23' })).toBe(false);
   });
   it('іншы чалавек — не праўка', () => {
     expect(isPersonEdit(old, { id: 'd', name: 'Ковалевская Анна Николаевна', birth: '14.10.1983', date: '2022-03-23' })).toBe(false);
@@ -208,14 +208,14 @@ describe('mergePersons — зліццё з базай і засцярогі', ()
     expect(r2).toMatchObject({ added: 0, removed: 0, edited: 0, initial: false });
     expect(r2.out.every((x) => x.added === null && !x.edited)).toBe(true);
   });
-  it('новы запіс — added сёння; змена статусу ці нумара — праўка моўчкі; зніклы — removed, вярнуўся — зноў жывы', () => {
+  it('новы запіс — added сёння; змена нумара — праўка моўчкі; зніклы — removed, вярнуўся — зноў жывы', () => {
     const db = clone(mergePersons([], parsed(5), { today: '2026-09-06' }).out);
     const next = [...parsed(5), rec(6)];
-    next[0] = { ...next[0], info: 'Судимость погашена' };
+    next[0] = { ...next[0], num: 123 };
     const r = mergePersons(db, next, { today: '2026-09-07' });
     expect(r).toMatchObject({ added: 1, removed: 0, edited: 1 });
     expect(r.out.find((x) => x.id === 'id6')).toMatchObject({ added: '2026-09-07', order: 5 });
-    expect(r.out.find((x) => x.id === 'id1')).toMatchObject({ info: 'Судимость погашена', edited: '2026-09-07', added: null });
+    expect(r.out.find((x) => x.id === 'id1')).toMatchObject({ num: 123, edited: '2026-09-07', added: null });
     const gone = mergePersons(clone(r.out), next.slice(1), { today: '2026-09-08' });
     expect(gone).toMatchObject({ added: 0, removed: 1 });
     expect(gone.out.find((x) => x.id === 'id1').removed).toBe('2026-09-08');
@@ -284,19 +284,21 @@ describe('assignParts — нумар .doc-часткі для спасылкі �
 });
 
 describe('mergePersons — дублі id у крыніцы', () => {
-  const rec = (id, info) => ({ id, num: 1, name: 'Чалавек Тэставіч', translit: 'CHALAVEK', citizenship: 'Республика Беларусь', birth: '01.01.1990', basis: BASIS_369, court: 'суда', articles: ['369'], included: '01.01.2023', date: '2023-01-01', address: 'г. Минск', info });
+  const rec = (id, translit) => ({ id, num: 1, name: 'Чалавек Тэставіч', translit, citizenship: 'Республика Беларусь', birth: '01.01.1990', basis: BASIS_369, court: 'суда', articles: ['369'], included: '01.01.2023', date: '2023-01-01', address: 'г. Минск', info: 'Статус' });
   const clone = (x) => JSON.parse(JSON.stringify(x));
   it('застаецца апошні варыянт на сваім месцы; пры паўторах праўка не пазначаецца', () => {
     const src = [rec('dup', 'A'), rec('dup', 'B')];
     const r1 = mergePersons([], src, { today: '2026-09-06' });
     expect(r1.out).toHaveLength(1);
-    expect(r1.out[0]).toMatchObject({ id: 'dup', info: 'B', order: 1, added: null });
+    expect(r1.out[0]).toMatchObject({ id: 'dup', translit: 'B', order: 1, added: null });
     expect(r1.out[0]).not.toHaveProperty('edited');
+    expect(r1.out[0]).not.toHaveProperty('address');
+    expect(r1.out[0]).not.toHaveProperty('info');
     const r2 = mergePersons(clone(r1.out), src, { today: '2026-09-07' });
     expect(r2).toMatchObject({ added: 0, removed: 0, edited: 0 });
     const r3 = mergePersons(clone(r2.out), src, { today: '2026-09-08' });
     expect(r3).toMatchObject({ added: 0, removed: 0, edited: 0 });
-    expect(r3.out[0]).toMatchObject({ info: 'B' });
+    expect(r3.out[0]).toMatchObject({ translit: 'B' });
     expect(r3.out[0]).not.toHaveProperty('edited');
   });
 });

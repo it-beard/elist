@@ -12,3 +12,6 @@ updates:
         dependency-type: development
       prod:
         dependency-type: production
+  - package-ecosystem: npm
+    directory: /scripts/mtproto
+    schedule: { interval: weekly }

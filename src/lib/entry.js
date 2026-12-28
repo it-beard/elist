@@ -1,10 +1,4 @@
-/**
- * Запыт з уваходнай спасылкі: «?q=…» (старыя спасылкі, JSON-LD SearchAction) або «#q=…»
- * (кнопка «Спасылка», OpenSearch). Пасля чытання запыт пераносіцца ў history.state,
- * а адрас ачышчаецца: у адрасным радку, гісторыі браўзера, кэшы service worker'а
- * і логах хостынгу пошукавых запытаў няма. history.state жыве толькі ў гэтай укладцы
- * і перажывае перазагрузку старонкі.
- */
+/** Уваходныя спасылкі могуць мець #q= або стары ?q=. Апошні бачны серверу да запуску JS. */
 const HASH_Q = /^#q=(.*)$/;
 
 const decode = (s) => { try { return decodeURIComponent(s.replace(/\+/g, ' ')); } catch { return s; } };
@@ -23,15 +17,12 @@ export function parseEntryUrl(href) {
 /** Спасылка на запыт для «падзяліцца»: хэш не адпраўляецца на сервер. */
 export const queryLink = (q, base = '/') => `${location.origin}${base}#q=${encodeURIComponent(q)}`;
 
-/** Забірае запыт з адраса ў history.state; вяртае бягучы запыт укладкі. */
+/** Запыт застаецца ў памяці старонкі. Прыбіраем таксама q са старых history.state. */
 export function takeEntryQuery() {
   const { q, url } = parseEntryUrl(location.href);
-  if (q === null) return history.state?.q ?? '';
-  history.replaceState({ ...history.state, q }, '', url);
+  if (q !== null || history.state?.q !== undefined) {
+    const { q: old, ...rest } = history.state || {};
+    try { history.replaceState(rest, '', url); } catch { /* браўзер забараніў змену гісторыі */ }
+  }
   return q;
-}
-
-/** Запомніць запыт у history.state (не ў адрасе). */
-export function rememberQuery(q) {
-  try { history.replaceState({ ...history.state, q }, '', location.href); } catch { /* ignore */ }
 }

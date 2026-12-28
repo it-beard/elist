@@ -1,61 +1,70 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { wipeBrowserData } from '../src/lib/wipe.js';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
 
-describe('wipeBrowserData («Ачысціць усё»)', () => {
-  it('чысціць localStorage і sessionStorage, history.state, усе кэшы і service worker-ы', async () => {
-    const ls = { clear: vi.fn() }, ss = { clear: vi.fn() };
-    const replaceState = vi.fn();
-    const del = vi.fn(async () => true);
-    const unregister = vi.fn(async () => true);
-    vi.stubGlobal('localStorage', ls);
-    vi.stubGlobal('sessionStorage', ss);
-    vi.stubGlobal('history', { state: { q: 'сакрэтны запыт' }, replaceState });
-    vi.stubGlobal('location', { pathname: '/elist/', hash: '#/new', search: '?x=1' });
-    vi.stubGlobal('caches', { keys: vi.fn(async () => ['elist-v1', 'elist-v2']), delete: del });
-    vi.stubGlobal('navigator', { serviceWorker: { getRegistrations: vi.fn(async () => [{ unregister }, { unregister }]) } });
-    await expect(wipeBrowserData()).resolves.toBeUndefined();
-    expect(ls.clear).toHaveBeenCalledOnce();
-    expect(ss.clear).toHaveBeenCalledOnce();
-    expect(replaceState).toHaveBeenCalledWith(null, '', '/elist/#/new'); // state → null, адрас без ?x=1
-    expect(del.mock.calls.map(([k]) => k)).toEqual(['elist-v1', 'elist-v2']);
-    expect(unregister).toHaveBeenCalledTimes(2);
-  });
+function fixture() {
+  const origin = 'https://x.test';
+  const replaceState = vi.fn();
+  const ls = new Map([['watch', 'abc'], ['theme', 'light'], ['unrelated', 'keep']]);
+  const ss = new Map([['elist-links-ok', '1'], ['other', 'keep']]);
+  const storage = map => ({ removeItem: k => map.delete(k), getItem: k => map.get(k), setItem: (k, v) => map.set(k, v) });
+  const keys = new Set(['elist-shell:/:v5', 'elist-data:/', 'shell-v4', 'data-v4', 'unrelated', 'elist-shell:/other/:v6']);
+  let registered = true;
+  const unregister = vi.fn(async () => { registered = false; return true; }), other = vi.fn();
+  const remove = vi.fn(async key => keys.delete(key));
+  vi.stubGlobal('localStorage', storage(ls));
+  vi.stubGlobal('sessionStorage', storage(ss));
+  vi.stubGlobal('history', { replaceState });
+  vi.stubGlobal('location', { origin });
+  vi.stubGlobal('caches', { keys: async () => [...keys], delete: remove });
+  vi.stubGlobal('navigator', { serviceWorker: { getRegistrations: async () => [
+    ...(registered ? [{ scope: origin + '/', active: { scriptURL: origin + '/sw.js' }, unregister }] : []),
+    { scope: origin + '/other/', active: { scriptURL: origin + '/other/sw.js' }, unregister: other },
+  ] } });
+  return { replaceState, ls, ss, keys, unregister, other, remove };
+}
 
-  it('памылка на любым кроку не спыняе астатнія і не кідаецца вонкі', async () => {
-    const ss = { clear: vi.fn() };
-    const unregister = vi.fn(async () => true);
-    vi.stubGlobal('localStorage', { clear: () => { throw new Error('SecurityError'); } });
-    vi.stubGlobal('sessionStorage', ss);
-    vi.stubGlobal('history', { replaceState: () => { throw new Error('SecurityError'); } });
-    vi.stubGlobal('location', { pathname: '/', hash: '' });
-    vi.stubGlobal('caches', { keys: vi.fn(async () => ['a']), delete: vi.fn(async () => { throw new Error('quota'); }) });
-    vi.stubGlobal('navigator', { serviceWorker: { getRegistrations: vi.fn(async () => [{ unregister }]) } });
-    await expect(wipeBrowserData()).resolves.toBeUndefined();
-    expect(ss.clear).toHaveBeenCalledOnce();
+describe('Ачысціць даныя праграмы', () => {
+  it('прыбірае толькі ўласныя даныя, версіі старых кэшаў і рэгістрацыю разам з гісторыяй бягучага запісу', async () => {
+    const { replaceState, ls, ss, keys, unregister, other } = fixture();
+    const { wipeBrowserData } = await import('../src/lib/wipe.js');
+    expect(await wipeBrowserData()).toBe(true);
+    expect(ls).toEqual(new Map([['unrelated', 'keep']]));
+    expect(ss).toEqual(new Map([['other', 'keep']]));
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/');
+    expect([...keys]).toEqual(['unrelated', 'elist-shell:/other/:v6']);
     expect(unregister).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
   });
 
-  it('без sessionStorage, Cache API і service worker (стары браўзер) — проста завяршаецца', async () => {
-    const ls = { clear: vi.fn() };
-    vi.stubGlobal('localStorage', ls);
-    vi.stubGlobal('history', { replaceState: vi.fn() });
-    vi.stubGlobal('location', { pathname: '/', hash: '' });
+  it('памылкі выдалення не спыняюць астатнія крокі і не даюць паказаць поспех', async () => {
+    const { ss, unregister, remove } = fixture();
+    vi.stubGlobal('localStorage', { removeItem: () => { throw new Error('denied'); } });
+    remove.mockRejectedValueOnce(new Error('quota'));
+    const { wipeBrowserData } = await import('../src/lib/wipe.js');
+    expect(await wipeBrowserData()).toBe(false);
+    expect(ss.has('elist-links-ok')).toBe(false);
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledTimes(4);
+  });
+
+  it('без Cache API і service worker астатнія даныя выдаляюцца', async () => {
+    const { ls } = fixture();
     vi.stubGlobal('navigator', {});
-    await expect(wipeBrowserData()).resolves.toBeUndefined();
-    expect(ls.clear).toHaveBeenCalledOnce();
+    delete globalThis.caches;
+    const { wipeBrowserData } = await import('../src/lib/wipe.js');
+    expect(await wipeBrowserData()).toBe(true);
+    expect(ls.has('watch')).toBe(false);
   });
 
-  it('getRegistrations адхіляе — кэшы ўсё роўна выдаленыя', async () => {
-    const del = vi.fn(async () => true);
-    vi.stubGlobal('localStorage', { clear: vi.fn() });
-    vi.stubGlobal('sessionStorage', { clear: vi.fn() });
-    vi.stubGlobal('history', { replaceState: vi.fn() });
-    vi.stubGlobal('location', { pathname: '/', hash: '' });
-    vi.stubGlobal('caches', { keys: vi.fn(async () => ['a']), delete: del });
-    vi.stubGlobal('navigator', { serviceWorker: { getRegistrations: vi.fn(async () => { throw new Error('no SW'); }) } });
-    await expect(wipeBrowserData()).resolves.toBeUndefined();
-    expect(del).toHaveBeenCalledWith('a');
+  it('калі адклікаць worker немагчыма, кэшы ўсё роўна выдаляюцца', async () => {
+    const { remove } = fixture();
+    vi.stubGlobal('navigator', { serviceWorker: { getRegistrations: async () => { throw new Error('no SW'); } } });
+    const { wipeBrowserData } = await import('../src/lib/wipe.js');
+    expect(await wipeBrowserData()).toBe(false);
+    expect(remove).toHaveBeenCalledWith('elist-data:/');
   });
 });

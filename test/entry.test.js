@@ -36,9 +36,9 @@ describe('parseHash', () => {
 
 // --- спасылка «падзяліцца» і history.state: глабальныя location/history падменныя (дапісана ў канец, каб не чапаць існуючае) ---
 import { vi, afterEach } from 'vitest';
-import { queryLink, takeEntryQuery, rememberQuery } from '../src/lib/entry.js';
+import { queryLink, takeEntryQuery } from '../src/lib/entry.js';
 
-describe('queryLink / takeEntryQuery / rememberQuery', () => {
+describe('queryLink / takeEntryQuery', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('queryLink: хэш, а не ?q= — і #, &, + і прабел закадаваныя; чытаецца назад без страт', () => {
@@ -48,12 +48,12 @@ describe('queryLink / takeEntryQuery / rememberQuery', () => {
     expect(parseEntryUrl(queryLink('#a &b+c', '/elist/'))).toEqual({ q: '#a &b+c', url: 'https://x.test/elist/' });
   });
 
-  it('takeEntryQuery: забірае ?q= у history.state (захоўваючы астатні state) і чысціць адрас', () => {
+  it('takeEntryQuery: прыбірае ?q= (захоўваючы астатні state) і чысціць адрас', () => {
     const replaceState = vi.fn();
     vi.stubGlobal('location', { href: 'https://x.test/?q=%40nick&x=1' });
     vi.stubGlobal('history', { state: { foo: 1 }, replaceState });
     expect(takeEntryQuery()).toBe('@nick');
-    expect(replaceState).toHaveBeenCalledWith({ foo: 1, q: '@nick' }, '', 'https://x.test/?x=1');
+    expect(replaceState).toHaveBeenCalledWith({ foo: 1 }, '', 'https://x.test/?x=1');
   });
 
   it('takeEntryQuery: #q= — тое самае, хэш ачышчаецца', () => {
@@ -61,26 +61,23 @@ describe('queryLink / takeEntryQuery / rememberQuery', () => {
     vi.stubGlobal('location', { href: 'https://x.test/elist/#q=a+b' });
     vi.stubGlobal('history', { state: null, replaceState });
     expect(takeEntryQuery()).toBe('a b');
-    expect(replaceState).toHaveBeenCalledWith({ q: 'a b' }, '', 'https://x.test/elist/');
+    expect(replaceState).toHaveBeenCalledWith({}, '', 'https://x.test/elist/');
   });
 
-  it('takeEntryQuery: без запыту ў адрасе — з history.state (ці пусты), адрас не чапае', () => {
+  it('без запыту ў адрасе забывае ранейшы запыт з history.state', () => {
     const replaceState = vi.fn();
     vi.stubGlobal('location', { href: 'https://x.test/#/new' });
-    vi.stubGlobal('history', { state: { q: 'з укладкі' }, replaceState });
-    expect(takeEntryQuery()).toBe('з укладкі');
+    vi.stubGlobal('history', { state: { q: 'з укладкі', other: 1 }, replaceState });
+    expect(takeEntryQuery()).toBeNull();
+    expect(replaceState).toHaveBeenCalledWith({ other: 1 }, '', 'https://x.test/#/new');
     vi.stubGlobal('history', { state: null, replaceState });
-    expect(takeEntryQuery()).toBe('');
-    expect(replaceState).not.toHaveBeenCalled();
+    expect(takeEntryQuery()).toBeNull();
+    expect(replaceState).toHaveBeenCalledOnce();
   });
 
-  it('rememberQuery: толькі ў history.state, адрас той самы; памылка replaceState глытаецца', () => {
-    const replaceState = vi.fn();
-    vi.stubGlobal('location', { href: 'https://x.test/#/new' });
-    vi.stubGlobal('history', { state: { a: 1 }, replaceState });
-    rememberQuery('свабода');
-    expect(replaceState).toHaveBeenCalledWith({ a: 1, q: 'свабода' }, '', 'https://x.test/#/new');
+  it('забарона replaceState не перашкаджае адкрыццю пошуку', () => {
+    vi.stubGlobal('location', { href: 'https://x.test/#q=test' });
     vi.stubGlobal('history', { state: null, replaceState: () => { throw new Error('SecurityError'); } });
-    expect(() => rememberQuery('x')).not.toThrow();
+    expect(takeEntryQuery()).toBe('test');
   });
 });

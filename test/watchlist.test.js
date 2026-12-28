@@ -114,6 +114,12 @@ describe('useWatchlist: чытанне з сапсаванага localStorage (S
 describe('useWatchlist: запіс (падменены useLocalStorage)', () => {
   beforeEach(() => { direct = true; vi.useFakeTimers({ now: Date.UTC(2026, 8, 6, 12), toFake: ['Date'] }); });
   const saved = () => JSON.parse(store.get('watch'));
+  it('запіс КДБ, які ўліты ў МУС, адразу пазначаецца ўбачаным пры даданні', () => {
+    const items = [...ITEMS, { ...ITEMS[0], id: 't', i: 2, merged: 'a' }];
+    mount(items).add('свабода');
+    expect(saved()[0].seen.sort()).toEqual(['a', 't']);
+    expect(mount(items).checks[0].fresh).toEqual([]);
+  });
 
   it('add: абразае прабелы, бягучыя супадзенні адразу бачаныя, дата дадання; паўтор і пусты запыт — нічога', () => {
     mount().add('  свабода ');

@@ -1,10 +1,10 @@
 {
   "updated": "2026-10-16",
   "checked": "2026-12-28",
-  "checkedAt": "2026-12-28T13:01:33.924Z",
-  "sourceError": null,
+  "checkedAt": "2026-12-28T16:51:18.701Z",
+  "sourceError": "Абвешчаны новы пералік КДБ, файл яшчэ не імпартаваны",
   "sourcePage": "https://www.kgb.by/ru/perechen-inf-ru/",
-  "sourceFile": "file:///home/runner/work/elist/elist/inbox/terror/Перечень.xlsx 10.11.2026.xlsx",
+  "sourceFile": null,
   "channel": "https://t.me/KGB_BY_channel",
   "sourceDate": "2026-11-10",
   "announcedPost": 85,
@@ -16,5 +16,14 @@
   },
   "total": 740,
   "lastAdded": "2026-10-16",
-  "lastAddedCount": 9
+  "lastAddedCount": 9,
+  "importedAt": "2026-11-11T12:59:55.603Z",
+  "lastSuccessAt": "2026-11-11T12:59:55.603Z",
+  "availableDate": "2026-12-11",
+  "availablePost": 85,
+  "pendingImport": true,
+  "previewCheckedAt": "2026-12-28T16:51:18.701Z",
+  "fileHash": "e385feb7820938114b8103bf734ade758b147e7d82b1f30eb8f37d9af4dc42d9",
+  "documentDate": "2026-11-09",
+  "failingSince": "2026-12-28"
 }

@@ -25,12 +25,14 @@ async function send(text) {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }),
   }, { label: 'Telegram' });
-  if (!r.ok) { console.error(`Telegram: HTTP ${r.status} ${await r.text()}`); process.exit(1); }
+  if (!r.ok || !(await r.json()).ok) throw new Error('Telegram не пацвердзіў адпраўку, HTTP ' + r.status);
 }
 
-/** Мета з HEAD (стан да гэтага запуску); няма — першы запуск ці файла яшчэ не было. */
+// У CI параўноўваем з апошнім станам да імпарту, а не з ужо абноўленым HEAD.
 function headJson(file) {
-  try { return JSON.parse(execFileSync('git', ['show', `HEAD:data/${file}`], { cwd: ROOT, encoding: 'utf8' })); } catch { return {}; }
+  const sha = process.env.PREVIOUS_SHA || 'HEAD';
+  if (sha !== 'HEAD' && !/^[a-f0-9]{40}$/.test(sha)) throw new Error('Некарэктны каміт для параўнання');
+  return JSON.parse(execFileSync('git', ['show', sha + ':data/' + file], { cwd: ROOT, encoding: 'utf8' }));
 }
 
 if (mode === 'failed') {
@@ -38,11 +40,11 @@ if (mode === 'failed') {
   await send(`🛑 <b>elist: збой джоба «${esc(job)}»</b>${url ? `\n<a href="${esc(url)}">Лог запуску</a>` : ''}`);
 } else if (mode === 'source') {
   const msgs = sourceMessages({
-    cur: await readJson(path.join(DATA_DIR, 'meta.json'), {}), prev: headJson('meta.json'),
-    curF: await readJson(path.join(DATA_DIR, 'formations-meta.json'), {}), prevF: headJson('formations-meta.json'),
-    curP: await readJson(path.join(DATA_DIR, 'persons-meta.json'), {}), prevP: headJson('persons-meta.json'),
-    curT: await readJson(path.join(DATA_DIR, 'terror-meta.json'), {}), prevT: headJson('terror-meta.json'),
-    curW: await readJson(path.join(DATA_DIR, 'wanted-meta.json'), {}), prevW: headJson('wanted-meta.json'),
+    cur: await readJson(path.join(DATA_DIR, 'meta.json')), prev: headJson('meta.json'),
+    curF: await readJson(path.join(DATA_DIR, 'formations-meta.json')), prevF: headJson('formations-meta.json'),
+    curP: await readJson(path.join(DATA_DIR, 'persons-meta.json')), prevP: headJson('persons-meta.json'),
+    curT: await readJson(path.join(DATA_DIR, 'terror-meta.json')), prevT: headJson('terror-meta.json'),
+    curW: await readJson(path.join(DATA_DIR, 'wanted-meta.json')), prevW: headJson('wanted-meta.json'),
     steps: { formations: process.env.FORMATIONS_STEP, persons: process.env.PERSONS_STEP, terror: process.env.TERROR_STEP, wanted: process.env.WANTED_STEP },
   });
   if (!msgs.length) { console.log('Стан крыніцы не змяніўся.'); process.exit(0); }

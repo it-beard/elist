@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import { idNormalize } from '../src/lib/identity.js';
 import { levenshtein } from '../src/lib/fuzzy.js';
 import { allDates, extractArticles, firstDateIso, personCourt } from '../src/lib/person.js';
+import { sameBirth } from '../src/lib/terror.js';
 import { mergeList, pairEdits } from './merge.mjs';
 
 const DATE = /\d{1,2}\.\d{2}\.\d{2,4}/;      // «07.04.198» (памылка друку) — таксама дата, каб не зрушыць калонкі
@@ -135,29 +136,26 @@ function similarName(a, b) {
 const sameName = (a, b) => idNormalize(a.name || '') === idNormalize(b.name || '');
 
 /**
- * Праўка ў крыніцы (а не новы чалавек): тая ж дата ўключэння і — або тая ж дата нараджэння з амаль тым жа
- * імем (выпраўлена памылка друку ў імені), або тое ж імя з іншай датай нараджэння (выпраўлена дата).
+ * Праўку ў імені распазнаём толькі пры супадзенні даты ўключэння і поўнай даты нараджэння.
  * Стары запіс без даты ўключэння (прапушчаная ці з памылкай друку, пазней выпраўленая) — праўка пры тым жа імені
  * і той жа непустой даце нараджэння.
  */
 export const isPersonEdit = (oldRec, newRec) => {
-  if (!oldRec.date) return Boolean(oldRec.birth) && oldRec.birth === newRec.birth && sameName(oldRec, newRec);
-  return oldRec.date === newRec.date && (
-    (oldRec.birth === newRec.birth && similarName(oldRec, newRec))
-    || (oldRec.birth !== newRec.birth && sameName(oldRec, newRec))
-  );
+  if (!sameBirth(oldRec.birth, newRec.birth)) return false;
+  if (!oldRec.date) return sameName(oldRec, newRec);
+  return oldRec.date === newRec.date && similarName(oldRec, newRec);
 };
 
 /** Пары [стары, новы] сярод зніклых і новых (гл. pairEdits у merge.mjs); зніклых больш за MAX_PAIRS — не праўкі. */
 export const pairPersonEdits = (removed, added) => pairEdits(removed, added, isPersonEdit, MAX_PAIRS);
 
-/** Палі, змена якіх лічыцца праўкай існага запісу (нумар, дапісаная дата ўключэння, статус, адрас…). */
-const FIELDS = ['num', 'name', 'translit', 'citizenship', 'birth', 'basis', 'court', 'articles', 'included', 'date', 'address', 'info'];
+/** Палі, змена якіх лічыцца праўкай існага запісу. Адрас і даведку не публікуем. */
+const FIELDS = ['num', 'name', 'translit', 'citizenship', 'birth', 'basis', 'court', 'articles', 'included', 'date'];
 
 /**
  * Зліццё разабраных запісаў з базай — mergeList (merge.mjs) з палямі FIELDS і праўкамі isPersonEdit: той жа id —
  * праўка палёў моўчкі (edited); новы id — added = today (пры першым імпарце null); зніклы — removed = today;
- * «зніклы» + «новы» з той жа датай уключэння і амаль тым жа імем ці датай нараджэння — праўка (editOf/replacedBy).
+ * «зніклы» + «новы» з тымі ж датамі і амаль тым жа імем — праўка (editOf/replacedBy).
  * Засцярогі: знікла больш за max(20, 5 %) або дадалося больш за maxAdded (без force) — памылка, база не змяняецца.
  * Вяртае { out, added, removed, edited, edits, initial }.
  */

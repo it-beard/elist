@@ -9,13 +9,15 @@ import { inflateRawSync } from 'node:zlib';
 const SIG_EOCD = 0x06054b50, SIG_CDIR = 0x02014b50, SIG_LOCAL = 0x04034b50;
 
 /** Файлы архіва: Map назва → Buffer. Толькі метады «stored» і «deflate», без ZIP64 (файлы малыя). */
-export function unzip(buf) {
+export function unzip(buf, { maxEntries = 512, maxBytes = 48 * 1024 * 1024 } = {}) {
+  let remaining = maxBytes;
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
     if (buf.readUInt32LE(i) === SIG_EOCD) { eocd = i; break; }
   }
   if (eocd < 0) throw new Error('не ZIP-архіў (няма EOCD)');
   const count = buf.readUInt16LE(eocd + 10);
+  if (count > maxEntries) throw new Error('Занадта шмат файлаў у XLSX');
   let p = buf.readUInt32LE(eocd + 16);
   const files = new Map();
   for (let k = 0; k < count; k++) {
@@ -27,10 +29,15 @@ export function unzip(buf) {
     const name = buf.subarray(p + 46, p + 46 + nlen).toString('utf8');
     if (buf.readUInt32LE(local) !== SIG_LOCAL) throw new Error(`пашкоджаны запіс ${name}`);
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    if (files.has(name) || start + csize > buf.length) throw new Error('Пашкоджаны запіс XLSX');
+    const size = buf.readUInt32LE(p + 24);
+    if (size > remaining) throw new Error('Занадта вялікі распакаваны XLSX');
     const raw = buf.subarray(start, start + csize);
     if (method === 0) files.set(name, raw);
-    else if (method === 8) files.set(name, inflateRawSync(raw));
+    else if (method === 8) files.set(name, inflateRawSync(raw, { maxOutputLength: Math.max(1, size) }));
     else throw new Error(`непадтрыманы метад сціску ${method} (${name})`);
+    if (files.get(name).length !== size) throw new Error('Памер запісу XLSX не супадае');
+    remaining -= size;
     p += 46 + nlen + elen + clen;
   }
   return files;

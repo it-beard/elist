@@ -1,24 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
-import { parseEntryUrl, rememberQuery } from '../lib/entry.js';
+import { useEffect, useState } from 'react';
+import { takeEntryQuery } from '../lib/entry.js';
 
-/**
- * Пошукавы запыт. Жыве ў стане і ў history.state укладкі (перажывае перазагрузку),
- * але не ў адрасным радку — каб не заставацца ў гісторыі браўзера і на серверы.
- * Уваходны запыт (?q= / #q=) забірае takeEntryQuery() у main.jsx яшчэ да рэндэру.
- */
-export function useQuery() {
-  const [value, setValue] = useState(() => history.state?.q ?? '');
-  const set = useCallback((v) => { setValue(v); rememberQuery(v); }, []);
-  // «#q=…» ужо ў адкрытай укладцы (пошук з адраснага радка браўзера)
+/** Не запісваем запыт у гісторыю, сховішча ці адрас. */
+export function useQuery(initialQuery) {
+  const [value, setValue] = useState(initialQuery || '');
   useEffect(() => {
-    const f = () => {
-      const { q, url } = parseEntryUrl(location.href);
-      if (q === null) return;
-      history.replaceState({ ...history.state, q }, '', url);
-      setValue(q);
+    const read = () => {
+      const q = takeEntryQuery();
+      if (q !== null) setValue(q);
     };
-    addEventListener('hashchange', f);
-    return () => removeEventListener('hashchange', f);
+    addEventListener('hashchange', read);
+    return () => removeEventListener('hashchange', read);
   }, []);
-  return [value, set];
+  return [value, setValue];
 }

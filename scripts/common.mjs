@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,7 +20,11 @@ export class FormatError extends Error {
 }
 
 export async function readJson(file, fallback) {
-  try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return fallback; }
+  try { return JSON.parse(await fs.readFile(file, 'utf8')); }
+  catch (e) {
+    if (e.code === 'ENOENT' && arguments.length > 1) return fallback;
+    throw new Error('Не ўдалося прачытаць JSON у ' + path.basename(file));
+  }
 }
 
 const header = (headers, name) => (typeof headers?.get === 'function' ? headers.get(name) : headers?.[name]) ?? '';
@@ -41,12 +46,89 @@ export function isComplete(headers, length) {
   return expected === null || expected === length;
 }
 
-/** Пререндэраны HTML старонкі МУС (Angular-SPA): параметр ?_escaped_fragment_=. */
-export async function fetchPrerendered(page, { timeout = 60_000 } = {}) {
-  const url = `${page}${page.includes('?') ? '&' : '?'}_escaped_fragment_=`;
-  const res = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(timeout) });
-  if (!res.ok) throw new Error(`Не ўдалося атрымаць старонку: HTTP ${res.status}`);
-  return res.text();
+export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+export const validDay = x => typeof x === 'string' && /^\d{4}-\d\d-\d\d$/.test(x) &&
+  Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0, 10) === x;
+export const fileDay = res => {
+  const ms = Date.parse(res?.headers?.get('last-modified') || '');
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
+};
+export function errorText(error) {
+  return String(error?.message || error).replace(/(?:https?|file):\/\/\S+/gi, '[адрас]')
+    .replace(/[\r\n]+/g, ' ').slice(0, 300);
+}
+export function publicUrl(addr) {
+  const url = new URL(addr);
+  return url.origin + url.pathname;
+}
+export async function writeJson(file, value, pretty = false) {
+  const tmp = file + '.' + randomUUID() + '.tmp';
+  try {
+    await fs.writeFile(tmp, JSON.stringify(value, null, pretty ? 2 : 0) + (pretty ? '\n' : ''), { flag: 'wx' });
+    await fs.rename(tmp, file);
+  } finally { await fs.rm(tmp, { force: true }); }
+}
+export async function readLocal(file, maxBytes = 32 * 1024 * 1024) {
+  const st = await fs.lstat(file);
+  if (!st.isFile() || !st.size || st.size > maxBytes) throw new FormatError('Няправільны памер ці тып файла');
+  return fs.readFile(file);
+}
+
+// Дамены люстэркаў вызначаюцца ўладальнікам. Кожны пераход правяраецца да запыту.
+export const sourceHosts = (...hosts) => [...hosts, ...(process.env.SOURCE_HOSTS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)];
+export function allowedUrl(addr, hosts) {
+  const u = new URL(addr);
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || !hosts.includes(u.hostname)) {
+    throw new FormatError('Адрас крыніцы не ўваходзіць у дазволеныя HTTPS-адрасы');
+  }
+  return u.href;
+}
+export async function readBody(res, maxBytes) {
+  const tooLarge = () => new FormatError('Перавышаны ліміт памеру адказу');
+  if (expectedLength(res.headers) > maxBytes) {
+    await res.body?.cancel();
+    throw tooLarge();
+  }
+  const chunks = [];
+  let size = 0;
+  if (res.body) {
+    for await (const chunk of res.body) {
+      size += chunk.length;
+      if (size > maxBytes) throw tooLarge();
+      chunks.push(chunk);
+    }
+  } else {
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length > maxBytes) throw tooLarge();
+    return data;
+  }
+  return Buffer.concat(chunks, size);
+}
+
+export async function getSource(addr, { hosts = [new URL(addr).hostname], timeout = 30_000, maxBytes = 3_000_000 } = {}) {
+  const signal = AbortSignal.timeout(timeout);
+  let url = addr;
+  for (let i = 0; i <= 3; i++) {
+    const res = await fetch(allowedUrl(url, hosts), { headers: { 'user-agent': UA }, redirect: 'manual', signal });
+    if (res.ok) {
+      const buf = await readBody(res, maxBytes);
+      if (!isComplete(res.headers, buf.length)) throw new Error('абарваны файл (' + buf.length + ' з ' + expectedLength(res.headers) + ' байт)');
+      return { buf, res };
+    }
+    await res.body?.cancel();
+    const loc = res.headers.get('location');
+    if (![301, 302, 303, 307, 308].includes(res.status) || !loc) {
+      throw Object.assign(new Error('HTTP ' + res.status), { status: res.status });
+    }
+    url = new URL(loc, url).href;
+  }
+  throw new Error('Занадта шмат перанакіраванняў');
+}
+
+export async function fetchPrerendered(page, { timeout = 30_000, hosts } = {}) {
+  const url = new URL(page);
+  url.searchParams.set('_escaped_fragment_', '');
+  return (await getSource(url.href, { timeout, hosts })).buf.toString('utf8');
 }
 
 /**
@@ -64,14 +146,10 @@ export function findLinks(html, pageUrl, extRe) {
 }
 
 /** Спампаваць файл: HTTP-статус, паўната (isComplete), мінімальны памер; у лог — «Спампавана: …». Вяртае { buf, res }. */
-export async function downloadBuffer(url, { timeout = 180_000, minBytes = 10_000 } = {}) {
-  const res = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(timeout) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (!isComplete(res.headers, buf.length)) throw new Error(`абарваны файл (${buf.length} з ${expectedLength(res.headers)} байт)`);
+export async function downloadBuffer(url, { timeout = 180_000, minBytes = 10_000, maxBytes = 32 * 1024 * 1024, hosts } = {}) {
+  const { buf, res } = await getSource(url, { timeout, maxBytes, hosts });
   if (buf.length < minBytes) throw new Error('файл падазрона малы');
-  const size = buf.length >= 1e6 ? `${(buf.length / 1e6).toFixed(1)} MB` : `${(buf.length / 1e3).toFixed(0)} KB`;
-  console.log(`Спампавана: ${url} (${size}, Last-Modified: ${res.headers.get('last-modified') || '?'})`);
+  console.log('Спампавана з ' + new URL(url).hostname + ' (' + buf.length + ' байт)');
   return { buf, res };
 }
 
@@ -88,7 +166,7 @@ export async function fetchRetry(url, init = {}, { retries = 3, timeout = 30_000
   for (let attempt = 1; ; attempt++) {
     let res, err;
     try {
-      res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeout) });
+      res = await fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeout) });
       if (res.status !== 429 && res.status < 500) return res;
     } catch (e) {
       if (e.name === 'TimeoutError' || e.name === 'AbortError') throw e;
@@ -110,7 +188,8 @@ export async function writeSourceError(metaFile, message, now = new Date().toISO
   const meta = await readJson(metaFile, {});
   const today = now.slice(0, 10);
   const failingSince = meta.sourceError && meta.failingSince ? meta.failingSince : today;
-  await fs.writeFile(metaFile, JSON.stringify({ ...meta, checked: today, checkedAt: now, sourceError: message, failingSince }, null, 2));
+  const success = meta.lastSuccessAt || (!meta.sourceError && !meta.fallback && !meta.pendingImport && meta.checkedAt !== now && meta.checkedAt);
+  await writeJson(metaFile, { ...meta, ...(success ? { lastSuccessAt: success } : {}), checked: today, checkedAt: now, sourceError: errorText(message), failingSince }, true);
 }
 
 /**
@@ -120,8 +199,8 @@ export async function writeSourceError(metaFile, message, now = new Date().toISO
 export function runMain(importMetaUrl, main, { metaFile = null } = {}) {
   if (!process.argv[1] || path.resolve(process.argv[1]) !== fileURLToPath(importMetaUrl)) return;
   main().catch(async (e) => {
-    console.error(e);
-    if (metaFile) { try { await writeSourceError(metaFile, e.message); } catch (e2) { console.error(e2); } }
+    console.error(errorText(e));
+    if (metaFile) { try { await writeSourceError(metaFile, e.message); } catch (e2) { console.error(errorText(e2)); } }
     process.exit(1);
   });
 }

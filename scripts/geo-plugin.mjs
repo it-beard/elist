@@ -17,31 +17,41 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SUMMARY, siteFacts } from '../src/lib/faq.js';
-import { siteJsonLd } from './geo.mjs';
+import { inlineJson, siteJsonLd } from './geo.mjs';
+import { writeShell } from './snapshot.mjs';
 import { csp, inlineScripts, inlineStyles } from './csp.mjs';
 
 const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
 function readMeta(root) {
   for (const p of ['public/data/meta.json', 'data/meta.json']) {
-    try { return JSON.parse(fs.readFileSync(path.join(root, p), 'utf8')); } catch { /* далей */ }
+    try { return JSON.parse(fs.readFileSync(path.join(root, p), 'utf8')); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
   }
   return {};
 }
 
 /** Тое, што бачаць краўлер і карыстальнік без JS: загаловак, факты, спасылкі. */
 function fallback(base, f) {
+  const counts = [
+    f.total && `${esc(f.totalStr)} матэрыялаў`,
+    f.formations && `${esc(f.formationsStr)} фарміраванняў`,
+    f.persons && `${esc(f.personsStr)} асоб МУС`,
+    f.terror && `${esc(f.terrorStr)} асоб КДБ`,
+    f.wanted && `${esc(f.wantedStr)} у вышуку РФ`,
+  ].filter(Boolean).join(' · ');
   return `
       <header class="top wrap">
         <div class="top-row"><h1>Пошук па экстрэмісцкіх спісах Беларусі</h1></div>
-        <p class="sub">${f.total ? `${f.formations || f.persons || f.wanted ? [`${esc(f.totalStr)} матэрыялаў`, f.formations && `${esc(f.formationsStr)} фарміраванняў`, f.persons && `${esc(f.personsStr)} асоб`, f.wanted && `${esc(f.wantedStr)} у вышуку РФ`].filter(Boolean).join(' · ') : `${esc(f.totalStr)} запісаў`} · праверана ${esc(f.updatedStr)}` : 'Пошук па афіцыйных спісах'}</p>
+        <p class="sub">${counts || 'Пошук па афіцыйных спісах'}</p>
+        ${f.delayed ? '<p class="notice warn">Частка крыніц адстае. Даты асобных спісаў глядзіце ў <a href="' + base + 'faq.html">даведцы</a>.</p>' : ''}
       </header>
       <main class="wrap">
         <p class="summary">Загрузка індэкса…</p>
         <noscript>
-          <h2>Пошук па Рэспубліканскім спісе экстрэмісцкіх матэрыялаў, пераліку экстрэмісцкіх фарміраванняў, пераліку фізічных асоб Беларусі і базе вышуку РФ па беларусах</h2>
+          <h2>Пошук па Рэспубліканскім спісе экстрэмісцкіх матэрыялаў, пераліку экстрэмісцкіх фарміраванняў, пераліках фізічных асоб МУС і КДБ ды базе вышуку РФ па беларусах</h2>
           <p>${esc(SUMMARY.be(f))}</p>
-          <p>Сам пошук патрабуе JavaScript, бо ўся база працуе ў браўзеры і запыты нікуды не адпраўляюцца. Без JavaScript даступныя тэкставыя старонкі:</p>
+          <p>Пошук працуе ў браўзеры і патрабуе JavaScript. Без яго даступныя тэкставыя старонкі.</p>
           <ul>
             <li><a href="${base}faq.html">Пытанні і адказы: што такое спіс, што пагражае за рэпост, як праверыць канал</a></li>
             <li><a href="${base}faq-en.html">FAQ in English</a></li>
@@ -57,13 +67,14 @@ export function geo({ site = process.env.SITE_URL || 'https://elist.itbeard.com/
   const siteUrl = site.replace(/\/?$/, '/');
   return {
     name: 'geo',
+    writeBundle({ dir }) { if (dir) return writeShell(dir); },
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
         const root = ctx?.server?.config?.root || process.cwd();
         const f = siteFacts(readMeta(root));
         const desc = SUMMARY.be(f);
-        const jsonLd = JSON.stringify(siteJsonLd({ site: siteUrl, facts: f, lang: 'be' }));
+        const jsonLd = inlineJson(siteJsonLd({ site: siteUrl, facts: f, lang: 'be' }));
         const head = `<link rel="canonical" href="${esc(siteUrl)}">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
 <link rel="search" type="application/opensearchdescription+xml" title="Экстр. спісы" href="${base}opensearch.xml">
@@ -77,9 +88,9 @@ export function geo({ site = process.env.SITE_URL || 'https://elist.itbeard.com/
 </head>`;
         let out = html
           // апісанне з жывымі лічбамі — самы моцны GEO-сігнал паводле даследавання
-          .replace(/(<meta name="description" content=")[^"]*(">)/, `$1${esc(desc)}$2`)
-          .replace('</head>', head)
-          .replace('<div id="root"></div>', `<div id="root">${fallback(base, f)}\n    </div>`);
+          .replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g, (_, start, end) => start + esc(desc) + end)
+          .replace('</head>', () => head)
+          .replace('<div id="root"></div>', () => `<div id="root">${fallback(base, f)}\n    </div>`);
         if (!ctx?.server) {
           const policy = csp({ scripts: inlineScripts(out), styles: inlineStyles(out) });
           out = out.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${esc(policy)}">`);
