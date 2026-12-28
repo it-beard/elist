@@ -1,0 +1,19 @@
+name: Праверыць перасылку файла КДБ адміну
+on: workflow_dispatch
+permissions: { contents: read }
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, package-manager-cache: false }
+      - name: Пераслаць апошні допіс адміну і праверыць кантрольную суму XLSX
+        run: node scripts/update-terror.mjs --verify-forward
+        env:
+          KGB_FORWARD_TO_ADMIN: ${{ vars.KGB_FORWARD_TO_ADMIN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
