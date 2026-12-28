@@ -24,6 +24,8 @@ import { LINKS } from '../src/lib/i18n.js';
 
 const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 const abs = (site, p) => new URL(p, site).href;
+// Уключаем JSON як тэкст script, таму кадуем пачатак HTML-тэгаў.
+export const inlineJson = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
 
 /** Краўлеры генератыўных рухавікоў — дазваляем яўна, каб сайт трапляў у адказы. */
 export const AI_BOTS = [
@@ -55,7 +57,7 @@ export function sitemapXml({ site, updated }) {
   ];
   const urls = pages.map((p) => `  <url>
     <loc>${esc(p.loc)}</loc>
-    <lastmod>${updated}</lastmod>
+    <lastmod>${esc(updated)}</lastmod>
     <changefreq>${p.freq}</changefreq>
     <priority>${p.priority}</priority>
   </url>`).join('\n');
@@ -71,7 +73,7 @@ export function llmsTxt({ site, facts, stats }) {
 
 > ${SUMMARY.be(f)}
 
-Неафіцыйны сайт з адкрытым кодам. Даныя аўтаматычна бяруцца з афіцыйных публікацый — Рэспубліканскага спісу экстрэмісцкіх матэрыялаў (Мінінфарм), пераліку экстрэмісцкіх фарміраванняў і пераліку фізічных асоб, датычных да экстрэмісцкай дзейнасці (МУС), пераліку арганізацый і фізічных асоб, датычных да тэрарыстычнай дзейнасці (КДБ), — а база вышуку МУС РФ па беларусах — са штодзённай выбаркі Медыязоны-Беларусь; нічога не рэдагуецца, у выніках пошуку запісы спісаў адрозніваюцца плашкай (людзі з пераліку КДБ — у спісе асоб з пазнакай «тэрарыст · КДБ»). Сайт статычны, без сервернай часткі: уся база спампоўваецца ў браўзер, запыты нікуды не адпраўляюцца.
+Неафіцыйны сайт з адкрытым кодам. Звесткі паходзяць з афіцыйных публікацый — Рэспубліканскага спісу экстрэмісцкіх матэрыялаў (Мінінфарм), пераліку экстрэмісцкіх фарміраванняў і пераліку фізічных асоб, датычных да экстрэмісцкай дзейнасці (МУС), пераліку арганізацый і фізічных асоб, датычных да тэрарыстычнай дзейнасці (КДБ), — а база вышуку МУС РФ па беларусах — са штодзённай выбаркі Медыязоны-Беларусь; у выніках пошуку запісы спісаў адрозніваюцца плашкай (людзі з пераліку КДБ — у спісе асоб з пазнакай «тэрарыст · КДБ»). Пошук выконваецца ў браўзеры. Спачатку загружаецца індэкс, потым фрагменты базы з патрэбнымі карткамі.
 
 ## Ключавыя факты
 
@@ -83,7 +85,7 @@ ${years}
 
 ## Старонкі
 
-- [Пошук](${abs(site, '')}): галоўная старонка; запыт можна перадаць у адрасе — \`#q=запыт\` (прымаецца і \`?q=запыт\`), у адрасны радок ён пры гэтым не запісваецца.
+- [Пошук](${abs(site, '')}): спасылка на запыт змяшчае яго тэкст пасля знака #. Гэтую частку адраса бачыць атрымальнік спасылкі.
 - [Пытанні і адказы](${abs(site, 'faq.html')}): што такое спіс, што пагражае за рэпост, чым ён адрозніваецца ад спісу экстрэмісцкіх фарміраванняў, пераліку фізічных асоб, пераліку КДБ «датычных да тэрарыстычнай дзейнасці» і базы вышуку РФ.
 - [FAQ (English)](${abs(site, 'faq-en.html')}): тое самае па-англійску.
 - [Новае](${abs(site, '#/new')}): запісы ўсіх спісаў за апошнія 30 дзён, згрупаваныя па даце з’яўлення.
@@ -96,7 +98,7 @@ ${faq}
 
 ## Умовы выкарыстання
 
-Кантэнт можна цытаваць і пераказваць са спасылкай на ${abs(site, '')}. Тэксты саміх запісаў — афіцыйныя даныя і падаюцца як у крыніцы. Гэта не юрыдычная кансультацыя.
+Кантэнт можна цытаваць і пераказваць са спасылкай на ${abs(site, '')}. Гэта не юрыдычная кансультацыя.
 `;
 }
 
@@ -117,7 +119,7 @@ export function siteJsonLd({ site, facts, lang = 'be' }) {
         isAccessibleForFree: true,
         potentialAction: {
           '@type': 'SearchAction',
-          target: { '@type': 'EntryPoint', urlTemplate: `${abs(site, '')}?q={search_term_string}` },
+          target: { '@type': 'EntryPoint', urlTemplate: `${abs(site, '')}#q={search_term_string}` },
           'query-input': 'required name=search_term_string',
         },
       },
@@ -144,7 +146,7 @@ export function siteJsonLd({ site, facts, lang = 'be' }) {
         url: abs(site, ''),
         applicationCategory: 'ReferenceApplication',
         operatingSystem: 'Any (PWA)',
-        browserRequirements: 'JavaScript; працуе афлайн пасля першага адкрыцця',
+        browserRequirements: 'JavaScript',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
         featureList: lang === 'en'
           ? ['Instant search over the whole list', 'Watchlist with change alerts', 'RSS and Telegram digest', 'Offline PWA', 'No tracking']
@@ -223,9 +225,7 @@ export function faqPage({ site, facts, stats, lang, base = '/' }) {
   const title = en
     ? 'FAQ: the extremist lists of Belarus'
     : 'Пытанні і адказы: экстрэмісцкія спісы Беларусі';
-  const lead = en
-    ? `This page answers the most common questions about the extremist lists of Belarus — the Republican list of extremist materials, the list of extremist formations, the Interior Ministry list of individuals and the KGB list of individuals involved in terrorist activity — plus the Russian Interior Ministry wanted database of Belarusians (per Mediazona), and about this search site: what the lists are, how to check a channel, handle or name, what the penalties are, and what data the site stores. As of ${f.updatedStr} the database holds ${f.totalStr} material entries${f.formations ? `, ${f.formationsStr} formations` : ''}${f.persons ? `${f.wanted ? ',' : ' and'} ${f.personsStr} individuals` : ''}${f.wanted ? ` and ${f.wantedStr} Belarusians wanted in Russia` : ''}; materials, individuals and the wanted database refresh twice a day, formations once a day.`
-    : `Гэтая старонка адказвае на самыя частыя пытанні пра экстрэмісцкія спісы Беларусі — Рэспубліканскі спіс экстрэмісцкіх матэрыялаў, пералік экстрэмісцкіх фарміраванняў, пералік фізічных асоб МУС і пералік КДБ асоб, датычных да тэрарыстычнай дзейнасці, — а таксама пра базу вышуку МУС РФ па беларусах (паводле Медыязоны) і пра гэты сайт: што гэта за спісы, як праверыць канал, нік ці імя, што пагражае за рэпост і якія даныя сайт захоўвае. На ${f.updatedStr} у базе ${f.totalStr} запісаў матэрыялаў${f.formations ? `, ${f.formationsStr} фарміраванняў` : ''}${f.persons ? `${f.wanted ? ',' : ' і'} ${f.personsStr} фізічных асоб` : ''}${f.wanted ? ` і ${f.wantedStr} беларусаў у вышуку РФ` : ''}; матэрыялы, асобы і база вышуку абнаўляюцца двойчы на дзень, фарміраванні — раз на суткі.`;
+  const lead = SUMMARY[lang](f);
   const years = (stats.byYear || []).slice(0, 6);
   const yearsTitle = en ? 'Materials list: entries by year of the court decision' : 'Спіс матэрыялаў: запісы па годзе судовага рашэння';
   const factsTitle = en ? 'Key facts' : 'Ключавыя факты';
@@ -244,7 +244,7 @@ export function faqPage({ site, facts, stats, lang, base = '/' }) {
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<meta name="description" content="${esc(en ? `FAQ about the extremist lists of Belarus (materials, formations, individuals and the RF wanted database): ${f.totalStr} entries as of ${f.updatedStr}, penalties under Art. 19.11 and Art. 361-1, how to check a channel or handle, what data the site stores.` : `Пытанні і адказы пра экстрэмісцкія спісы Беларусі (матэрыялы, фарміраванні, фізічныя асобы і база вышуку РФ): ${f.totalStr} запісаў на ${f.updatedStr}, адказнасць паводле арт. 19.11 КаАП і арт. 361-1 КК, як праверыць канал ці нік, якія даныя захоўвае сайт.`)}">
+<meta name="description" content="${esc(title + '. ' + lead)}">
 <link rel="canonical" href="${esc(page)}">
 <link rel="alternate" hreflang="be" href="${esc(abs(site, 'faq.html'))}">
 <link rel="alternate" hreflang="en" href="${esc(abs(site, 'faq-en.html'))}">
@@ -254,7 +254,7 @@ export function faqPage({ site, facts, stats, lang, base = '/' }) {
 <meta property="og:url" content="${esc(page)}">
 <meta property="og:image" content="${esc(abs(site, 'icon-512.png'))}">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
-<script type="application/ld+json">${JSON.stringify(faqJsonLd({ site, facts: f, lang, page }))}</script>
+<script type="application/ld+json">${inlineJson(faqJsonLd({ site, facts: f, lang, page }))}</script>
 <script>${THEME_BOOT}</script>
 <style>${PAGE_CSS}</style>
 </head>
@@ -262,7 +262,7 @@ export function faqPage({ site, facts, stats, lang, base = '/' }) {
 <div class="wrap">
 <header class="top">
 <h1>${esc(title)}</h1>
-<p class="sub">${en ? 'Checked' : 'Праверана'} <time datetime="${esc(f.updated)}">${esc(f.updatedStr)}</time> · <a href="${base}">${esc(en ? 'to the search' : 'да пошуку')}</a> · <a href="${base}${en ? 'faq.html' : 'faq-en.html'}">${en ? 'Па-беларуску' : 'English'}</a></p>
+<p class="sub"><a href="${base}">${esc(en ? 'to the search' : 'да пошуку')}</a> · <a href="${base}${en ? 'faq.html' : 'faq-en.html'}">${en ? 'Па-беларуску' : 'English'}</a></p>
 </header>
 
 <main>
@@ -283,16 +283,16 @@ ${sections}
 <div class="card">
 <h2 class="tight">${esc(sourcesTitle)}</h2>
 <ul class="links">
-<li><a href="${LINKS.viasna}" rel="noopener">${en ? 'Viasna Human Rights Centre' : 'Праваабарончы цэнтр «Вясна»'}</a></li>
-<li><a href="${LINKS.humanConstanta}" rel="noopener">Human Constanta</a></li>
+<li><a href="${LINKS.viasna}" rel="noopener noreferrer">${en ? 'Viasna Human Rights Centre' : 'Праваабарончы цэнтр «Вясна»'}</a></li>
+<li><a href="${LINKS.humanConstanta}" rel="noopener noreferrer">Human Constanta</a></li>
 </ul>
 <p>${en ? 'This page is not legal advice.' : 'Гэтая старонка — не юрыдычная кансультацыя.'}</p>
 </div>
 </main>
 
 <footer>
-<p>${en ? 'Unofficial search over four official lists — the Republican list of extremist materials, the Interior Ministry lists of extremist formations and individuals, and the KGB list of individuals involved in terrorist activity — plus the Russian Interior Ministry wanted database of Belarusians per Mediazona Belarus. The database updates automatically; entry text, grounds and dates are kept exactly as in the sources.' : 'Неафіцыйны пошук па чатырох афіцыйных спісах — Рэспубліканскім спісе экстрэмісцкіх матэрыялаў, пераліках МУС (экстрэмісцкіх фарміраванняў і фізічных асоб) і пераліку КДБ асоб, датычных да тэрарыстычнай дзейнасці, — і па базе вышуку МУС РФ па беларусах паводле Медыязоны-Беларусь. База абнаўляецца аўтаматычна; тэкст запісу, падстава і даты захоўваюцца як у крыніцах.'}</p>
-<p><a href="${base}">${en ? 'Search' : 'Пошук'}</a> · <a href="${base}${en ? 'faq.html' : 'faq-en.html'}">${en ? 'Па-беларуску' : 'English'}</a> · <a href="https://github.com/it-beard/elist" rel="noopener">GitHub</a> · <a href="${base}llms.txt">llms.txt</a></p>
+<p>${en ? 'This independent search site uses official publications and Mediazona Belarus’s extract. Always check individual source dates.' : 'Гэты незалежны пошук выкарыстоўвае афіцыйныя публікацыі і выбарку Медыязоны-Беларусь. Улічвайце дату кожнай крыніцы.'}</p>
+<p><a href="${base}">${en ? 'Search' : 'Пошук'}</a> · <a href="${base}${en ? 'faq.html' : 'faq-en.html'}">${en ? 'Па-беларуску' : 'English'}</a> · <a href="https://github.com/it-beard/elist" rel="noopener noreferrer">GitHub</a> · <a href="${base}llms.txt">llms.txt</a></p>
 </footer>
 </div>
 </body>
@@ -310,7 +310,7 @@ export function llmsFullTxt({ site, facts, stats }) {
 
 > ${SUMMARY.be(f)}
 
-Крыніца: ${abs(site, '')} · праверана ${f.updatedStr}
+Крыніца: ${abs(site, '')}
 
 ## Ключавыя факты
 
@@ -322,16 +322,16 @@ ${years}
 
 ## Як уладкаваны пошук
 
-- Індэкс усіх спісаў (~1,1 МБ gzip) спампоўваецца ў браўзер цалкам, таму запыты нікуды не адпраўляюцца.
+- Пошук па спампаваным індэксе адбываецца ў браўзеры. Хостынг бачыць IP-адрас і адрасы запытаных фрагментаў базы.
 - Не ўлічваюцца рэгістар, «ё/е», лацінская і кірылічная «i», віды лапак; фраза ў лапках шукаецца цалкам.
 - Фізічныя асобы шукаюцца па імені кірыліцай і па лацінскай транслітарацыі з пераліку, а таксама па даце нараджэння («14.10.1983»), артыкуле КК і судзе.
-- Людзі з пераліку КДБ «датычных да тэрарыстычнай дзейнасці» — у тым жа спісе асоб: шукаюцца па імені, транслітарацыі, даце нараджэння, артыкуле КК і словах «тэрарыст», «террорист», «КГБ»; хто ёсць і ў пераліку МУС — адной карткай пераліку МУС з пазнакай «тэрарыст · КДБ».
-- Беларусы ў базе вышуку РФ (паводле Медыязоны) шукаюцца па імені (і іншых напісаннях з базы), годзе нараджэння, ведамстве-ініцыятары («розыск», «МВД», «КГБ») і рэгіёне; той жа чалавек у пераліку МУС і ў вышуку — карткі спасылаюцца адна на адну.
+- Людзі з пераліку КДБ «датычных да тэрарыстычнай дзейнасці» — у тым жа спісе асоб: шукаюцца па імені, транслітарацыі, даце нараджэння, артыкуле КК і словах «тэрарыст», «террорист», «КГБ»; пры адназначным супадзенні імя і поўнай даты нараджэння з пералікам МУС паказваецца адна картка МУС з пазнакай «тэрарыст · КДБ».
+- Беларусы ў базе вышуку РФ (паводле Медыязоны) шукаюцца па імені (і іншых напісаннях з базы), годзе нараджэння, ведамстве-ініцыятары («розыск», «МВД», «КГБ») і рэгіёне; спасылкі паміж карткамі розных пералікаў паказваюць магчымыя супадзенні.
 - У запыце адкідаюцца «https://», «www.», «@» у пачатку і «/» у канцы; пошук падрадковы, таму кароткі запыт «nick» знойдзе і «@nick», і «t.me/nick», і «nick.by».
 - Кірыліца ↔ лацінка ў абодва бакі: руская транслітарацыя і беларуская лацінка без дыякрытыкі.
 - Калі дакладных супадзенняў няма — прыблізны пошук: адна памылка для слоў з 5–7 літар, дзве — ад 8 (карацейшыя — толькі дакладна).
 - Па рашэнні суда шукаюцца назва суда і дата — словамі («20 августа 2026») і лічбамі («20.08.2026»).
-- Запыт не трапляе ў адрасны радок і гісторыю браўзера; спасылкай на запыт можна падзяліцца праз кнопку «Спасылка» (\`#q=запыт\`; прымаецца і \`?q=\`).
+- Кнопка «Спасылка» стварае адрас з запытам пасля знака #. Пры адкрыцці такой спасылкі браўзер не адпраўляе гэтую частку хостынгу.
 
 ## Пытанні і адказы (беларуская)
 
@@ -349,7 +349,7 @@ ${block('en')}
 
 ## Умовы
 
-Кантэнт можна цытаваць і пераказваць са спасылкай на ${abs(site, '')}. Тэксты саміх запісаў — афіцыйныя даныя і падаюцца як у крыніцы, без рэдагавання. Гэта не юрыдычная кансультацыя.
+Кантэнт можна цытаваць і пераказваць са спасылкай на ${abs(site, '')}. Гэта не юрыдычная кансультацыя.
 `;
 }
 
@@ -373,12 +373,12 @@ export function openSearchXml({ site }) {
 /** security.txt (RFC 9116): куды пісаць пра ўразлівасці. */
 export function securityTxt({ site, now = new Date() }) {
   const expires = new Date(now.getTime() + 365 * 864e5).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  return `# Паведаміць пра ўразлівасць можна праз GitHub Issues.
-Contact: https://github.com/it-beard/elist/issues
+  return `# Паведамце пра ўразлівасць прыватна праз GitHub.
+Contact: https://github.com/it-beard/elist/security/advisories/new
 Expires: ${expires}
 Preferred-Languages: be, en, ru
 Canonical: ${abs(site, '.well-known/security.txt')}
-Policy: https://github.com/it-beard/elist#readme
+Policy: https://github.com/it-beard/elist/security/policy
 `;
 }
 
@@ -405,7 +405,7 @@ export function notFoundPage({ site, base = '/' }) {
 <p class="lead">Пошук па экстрэмісцкіх спісах працуе на галоўнай старонцы. Запісы маюць пастаянныя спасылкі выгляду <code>#/r/&lt;id&gt;</code> — калі запіс знік са спісу, спасылка на яго ўсё роўна застаецца.</p>
 <p><a class="cta solid" href="${base}">На галоўную</a><a class="cta" href="${base}faq.html">Пытанні і адказы</a><a class="cta" href="${base}feed.xml">RSS</a></p>
 </main>
-<footer><p><a href="${base}">Пошук</a> · <a href="${base}faq.html">Пытанні і адказы</a> · <a href="${base}faq-en.html">English</a> · <a href="https://github.com/it-beard/elist" rel="noopener">GitHub</a></p></footer>
+<footer><p><a href="${base}">Пошук</a> · <a href="${base}faq.html">Пытанні і адказы</a> · <a href="${base}faq-en.html">English</a> · <a href="https://github.com/it-beard/elist" rel="noopener noreferrer">GitHub</a></p></footer>
 </div>
 </body>
 </html>

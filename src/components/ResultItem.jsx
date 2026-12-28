@@ -24,7 +24,7 @@ import { LinkIcon } from './icons.jsx';
  * Вышук РФ (паводле Медыязоны) — бурштынавая палоска і плашка
  * «Вышук РФ · МУС» (ведамства-ініцыятар), імя ў звычайным рэгістры, іншыя напісанні, год нараджэння з нацыянальнасцю,
  * рэгіёнам і ведамствам; дата — абвяшчэння ў вышук, прыблізная — «да …»; выключаны з базы — без даты, калі яе няма.
- * Асоба і запіс вышуку, звязаныя крос-спасылкай (тое ж імя і год нараджэння), паказваюць спасылку адно на аднаго.
+ * Супадзенне імя і года нараджэння з базай вышуку паказваем толькі як магчымае.
  * Пазнака спіса вядомая з індэкса яшчэ да загрузкі фрагмента.
  *
  * Дата ў шапцы — спасылка на старонку запісу (на самой старонцы, linked=false, — звычайны тэкст); значок справа
@@ -59,12 +59,19 @@ export default function ResultItem({ item, tokens, chunkSize, linked = true }) {
   };
   // выключаны з базы вышуку без даты (крыніца яе не дае) — толькі словы, без «??.??.????»
   const gone = item.removed ? `${isW ? t.wantedOut : t.removed}${isIsoDate(item.removed) ? ` ${fmtDate(item.removed)}` : ''}` : '';
-  const also = rec?.also?.length ? rec.also : [];
+  const also = rec?.also?.length && !rec.sourceVariants ? rec.also : [];
+  const alsoLabel = (i) => {
+    if (!isW) return t.possibleWanted;
+    if (rec.alsoSources?.[i] === 'p') return t.possibleMvd;
+    if (rec.alsoSources?.[i] === 't') return t.possibleKgb;
+    return t.possiblePerson; // стары кэш без звестак пра крыніцу
+  };
+  const variants = isP && rec ? [...new Set([rec.translit, rec.aka, rec.kgb?.translit, rec.kgb?.aka].filter(Boolean))] : [];
   const mergedInto = isT ? rec?.mergedInto || '' : '';
   const alsoLinks = (also.length > 0 || mergedInto) && (
     <p className="also">
       {mergedInto && <a className="mvd" href={href(`r/${mergedInto}`)}>↔ {t.alsoInPersons}</a>}
-      {also.map((id, i) => <a key={id} href={href(`r/${id}`)}>↔ {isW ? t.alsoInPersons : t.alsoInWanted}{also.length > 1 ? ` (${i + 1})` : ''}</a>)}
+      {also.map((id, i) => <a key={id} href={href(`r/${id}`)}>↔ {alsoLabel(i)}{also.length > 1 ? ` (${i + 1})` : ''}</a>)}
     </p>
   );
   // запіс пераліку МУС пра чалавека, які ёсць і ў пераліку КДБ, — дадатковая плашка (з індэкса, да загрузкі фрагмента)
@@ -107,6 +114,7 @@ export default function ResultItem({ item, tokens, chunkSize, linked = true }) {
         isW ? (
           <>
             <p className="name"><Highlight text={personName(rec.name)} tokens={tokens} /></p>
+            {rec.sourceVariants > 1 && <p className="notice warn">{t.wantedConflict}</p>}
             {rec.aliases?.length > 0 && <p className="alias"><Highlight text={rec.aliases.map(personName).join(' · ')} tokens={tokens} /></p>}
             {facts && <p className="facts"><Highlight text={facts} tokens={tokens} /></p>}
             {alsoLinks}
@@ -114,7 +122,7 @@ export default function ResultItem({ item, tokens, chunkSize, linked = true }) {
         ) : isP ? (
           <>
             <p className="name"><Highlight text={rec.name} tokens={tokens} /></p>
-            {(rec.translit || rec.aka) && <p className="alias"><Highlight text={[rec.translit, rec.aka].filter(Boolean).join(' · ')} tokens={tokens} /></p>}
+            {variants.length > 0 && <p className="alias"><Highlight text={variants.join(' · ')} tokens={tokens} /></p>}
             {facts && <p className="facts"><Highlight text={facts} tokens={tokens} /></p>}
             {rec.basis && <p className="court"><Highlight text={rec.basis} tokens={tokens} /></p>}
             {alsoLinks}

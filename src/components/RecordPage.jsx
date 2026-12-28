@@ -18,7 +18,7 @@ import Consequences from './Consequences.jsx';
  * ёсць цяпер (знік з крыніцы — спасылкі няма). Даведка з пераліку («судзімасць не пагашана») не паказваецца: МУС
  * не абнаўляе яе ва ўжо апублікаваных частках. Калі той жа чалавек ёсць і ў пераліку КДБ «датычных да тэрарыстычнай
  * дзейнасці», за палямі МУС ідуць палі пераліку КДБ (нумар, стан справы, падстава, версія пераліку). Запіс пераліку
- * КДБ, якога няма ў пераліку МУС, — свае палі: стан справы, адрас, нумар КДБ, версія пераліку, у якой ён з’явіўся
+ * КДБ, якога няма ў пераліку МУС, — свае палі: стан справы, нумар КДБ, версія пераліку, у якой ён з’явіўся
  * (дат уключэння пералік не публікуе), і спасылка на афіцыйную старонку; запіс КДБ, улінуты ў запіс МУС (mergedInto),
  * адкрываецца з заўвагай і спасылкай на запіс МУС. Для запісу вышуку РФ у канцы карткі палёў, за пункцірнай лініяй
  * (як адрыўны корак білета), — заўвага пра крыніцу са спасылкай на гэты запіс у віджэце Медыязоны (знешняя, з папярэджаннем).
@@ -59,15 +59,13 @@ export default function RecordPage({ id, items, chunkSize, watch, meta }) {
       [t.recFirstWanted, wDate(rec.first)],
       [t.recAliases, rec.aliases?.length ? rec.aliases.map(personName).join(', ') : ''],
       [t.recCategoryW, [rec.category, rec.rf && t.rfLabel[rec.rf]].filter(Boolean).join(' · ')],
-      [t.recStatusW, item.removed ? t.wantedOutFull : t.wantedLive],
+      [t.recStatusW, rec.sourceVariants > 1 ? t.wantedConflict : item.removed ? t.wantedOutFull : t.wantedLive],
     ] : isT ? [
       [t.recBirth, rec.birth],
       [t.recCitizenship, rec.citizenship],
       [t.recArticles, articlesLabel(rec.articles)],
       [t.recStatusT, status(rec.status)],
-      [t.recAddressP, rec.address],
       [t.recAliases, rec.aka],
-      [t.recInfo, rec.info],
       [t.recNumT, num],
       [t.recSinceT, rec.since ? fmtDate(rec.since) : t.recSinceUnknown],
       [t.recSourceT, kgbLink],
@@ -76,7 +74,6 @@ export default function RecordPage({ id, items, chunkSize, watch, meta }) {
       [t.recCitizenship, rec.citizenship],
       [t.recArticles, articlesLabel(rec.articles)],
       [t.recIncludedP, rec.included],
-      [t.recAddressP, rec.address],
       [t.recNum, num || t.recNumPending],
       [t.recSourceP, partLink],
       // той жа чалавек у пераліку КДБ «датычных да тэрарыстычнай дзейнасці» — палі адтуль (foldTerror пры зборцы)

@@ -33,7 +33,13 @@ export function sourceMessages({ cur = {}, prev = {}, curF = {}, prevF = {}, cur
     msgs.push('⚠️ Крок абнаўлення пераліку фізічных асоб (МУС) не завяршыўся (таймаўт ці збой да запісу меты).');
   }
   // пералік КДБ: асобы, датычныя да тэрарыстычнай дзейнасці (xlsx з Telegram-канала КДБ ці лакальна)
-  if (Boolean(curT.sourceError) !== Boolean(prevT.sourceError)) {
+  if (curT.pendingImport && (!prevT.pendingImport || curT.availableDate !== prevT.availableDate)) {
+    const link = Number.isSafeInteger(curT.availablePost)
+      ? ' <a href="https://t.me/KGB_BY_channel/' + curT.availablePost + '">Допіс з файлам</a>' : '';
+    msgs.push('⚠️ КДБ апублікаваў пералік ад ' + esc(curT.availableDate) + '. У базе застаецца версія ад ' + esc(curT.sourceDate) + '.' + link);
+  } else if (prevT.pendingImport && !curT.pendingImport && curT.sourceDate >= prevT.availableDate) {
+    msgs.push('✅ Імпартаваны пералік КДБ ад ' + esc(curT.sourceDate) + '.');
+  } else if (!curT.pendingImport && Boolean(curT.sourceError) !== Boolean(prevT.sourceError)) {
     msgs.push(curT.sourceError ? `⚠️ Пералік КДБ (тэрарыстычная дзейнасць) не абнаўляецца: ${esc(curT.sourceError)}` : '✅ Пералік КДБ (тэрарыстычная дзейнасць) зноў абнаўляецца.');
   }
   if (DIED.has(steps.terror) && !curT.sourceError) {
@@ -45,6 +51,18 @@ export function sourceMessages({ cur = {}, prev = {}, curF = {}, prevF = {}, cur
   }
   if (DIED.has(steps.wanted) && !curW.sourceError) {
     msgs.push('⚠️ Крок абнаўлення базы вышуку РФ (Медыязона) не завяршыўся (таймаўт ці збой да запісу меты).');
+  }
+  for (const [label, current, previous] of [
+    ['Матэрыялы', cur, prev], ['Фарміраванні МУС', curF, prevF], ['Фізічныя асобы МУС', curP, prevP],
+    ['КДБ', curT, prevT], ['Вышук РФ', curW, prevW],
+  ]) {
+    const stale = m => m.sourceError || m.pendingImport || m.publicationStale || m.fallback;
+    if (!stale(current) || !stale(previous) || current.checked === previous.checked) continue;
+    const week = m => Math.floor(Date.parse(m.checked) / (7 * 86400_000));
+    if (week(current) > week(previous) && current.availableDate === previous.availableDate) {
+      msgs.push('⚠️ ' + label + ' — па-ранейшаму няма пацверджанага абнаўлення.' +
+        (current.pendingImport ? ' Чакаецца файл ад ' + esc(current.availableDate) + '.' : ''));
+    }
   }
   return msgs;
 }

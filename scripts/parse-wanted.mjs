@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import { idNormalize } from '../src/lib/identity.js';
 import { levenshtein } from '../src/lib/fuzzy.js';
 import { UNDATED, parseWantedDate } from '../src/lib/wanted.js';
-import { mergeList, pairEdits } from './merge.mjs';
+import { mergeList } from './merge.mjs';
 
 const MAX_NAME = 120, MAX_ALIASES = 10, MAX_SHORT = 60, MAX_CATEGORY = 80;
 const CYR = /[а-яё]/i;
@@ -79,16 +79,38 @@ function similarName(a, b) {
 }
 
 /**
- * Праўка ў крыніцы (а не іншы чалавек): той жа год нараджэння і амаль тое ж імя (выпраўлена напісанне), або тое ж
- * імя з іншым годам (выпраўлены год). Ад абодвух залежыць id, таму без гэтага праўка выглядала б як «зніклы» + «новы».
+ * Распазнаём праўку напісання пры супадзенні года нараджэння і адсутнасці канфліктаў у крыніцы.
  */
 export const isWantedEdit = (oldRec, newRec) => (
-  (oldRec.year === newRec.year && similarName(oldRec, newRec))
-  || (oldRec.year !== newRec.year && idNormalize(oldRec.name || '') === idNormalize(newRec.name || ''))
+  !oldRec.sourceVariants && !newRec.sourceVariants && Number.isInteger(oldRec.year) &&
+    oldRec.year === newRec.year && similarName(oldRec, newRec)
 );
 
 /** Палі, змена якіх лічыцца праўкай існага запісу (дапісаны псеўданім, удакладненая дата, рэгіён…). */
-const FIELDS = ['name', 'aliases', 'year', 'nationality', 'region', 'agency', 'date', 'before', 'first', 'category', 'rf'];
+const FIELDS = ['name', 'aliases', 'year', 'nationality', 'region', 'agency', 'date', 'before', 'first', 'category', 'rf', 'sourceVariants'];
+
+/**
+ * Крыніца без нумароў часам дае розныя радкі з тым жа імем і годам. Захоўваем ранейшы id,
+ * паказваем толькі агульныя палі. Пры супярэчлівым статусе пакідаем папярэджанне ў актыўных.
+ */
+function resolveVariants(parsed) {
+  const groups = new Map();
+  for (const x of parsed) {
+    if (!groups.has(x.id)) groups.set(x.id, []);
+    groups.get(x.id).push(x);
+  }
+  return [...groups.values()].map(group => {
+    if (group.length === 1) return group[0];
+    const variants = new Set(group.map(x => JSON.stringify(x)));
+    if (variants.size === 1) return group[0];
+    const result = { ...group[0], out: group.every(x => x.out), sourceVariants: variants.size };
+    for (const field of ['nationality', 'region', 'agency', 'date', 'before', 'first', 'category', 'rf']) {
+      if (group.some(x => x[field] !== result[field])) result[field] = '';
+    }
+    if (group.some(x => JSON.stringify(x.aliases) !== JSON.stringify(result.aliases))) delete result.aliases;
+    return result;
+  });
+}
 
 /**
  * Зліццё разабраных запісаў з базай. Жывыя запісы (без out) ідуць праз mergeList як звычайна: новы id — added = today
@@ -98,27 +120,36 @@ const FIELDS = ['name', 'aliases', 'year', 'nationality', 'region', 'agency', 'd
  * і added = null — не «новыя» і не «зніклыя сёння», бо даты крыніца не дае; палі ўжо выключаных абнаўляюцца моўчкі.
  * Парадак (order) — як у файле крыніцы (алфавітны), для жывых і выключаных разам. Засцярогі mergeList: знікла больш за
  * max(20, 5 %) — памылка заўсёды; дадалося больш за maxAdded — без force.
- * Вяртае { out, added, removed, edited, edits, initial, outAdded } (outAdded — колькі выключаных дададзена без даты).
+ * Дадаткова да вынікаў mergeList вяртае outAdded (колькі выключаных дададзена без даты)
+ * і sourceConflicts (колькі ID маюць супярэчлівыя даныя ў крыніцы).
  */
 export function mergeWanted(db, parsed, { today, force = false, maxAdded = 500 } = {}) {
-  const live = parsed.filter((x) => !x.out).map(({ out, ...r }) => r); // eslint-disable-line no-unused-vars
+  const rows = resolveVariants(parsed);
+  const sourceConflicts = rows.filter(x => x.sourceVariants).length;
+  const live = rows.filter((x) => !x.out).map(({ out, ...r }) => r); // eslint-disable-line no-unused-vars
   const res = mergeList(db, live, { today, force, maxAdded, fields: FIELDS, isEdit: isWantedEdit, maxPairs: MAX_PAIRS });
   const byId = new Map(res.out.map((x) => [x.id, x]));
   let outAdded = 0;
-  for (const x of parsed) {
+  for (const x of rows) {
     if (!x.out) continue;
     const { out, ...r } = x; // eslint-disable-line no-unused-vars
     const ex = byId.get(r.id);
-    if (ex) { for (const k of FIELDS) if (r[k] !== undefined) ex[k] = r[k]; else delete ex[k]; continue; }
+    if (ex) {
+      for (const k of FIELDS) {
+        if (r[k] === undefined) delete ex[k];
+        else ex[k] = r[k];
+      }
+      continue;
+    }
     byId.set(r.id, { ...r, order: 0, added: null, removed: UNDATED });
     outAdded++;
   }
   // парадак — як у крыніцы; запісы, якіх у файле ўжо няма, застаюцца ў канцы паводле старога парадку
-  const pos = new Map(parsed.map((x, i) => [x.id, i]));
-  const out = [...byId.values()];
-  for (const x of out) x.order = pos.has(x.id) ? pos.get(x.id) : parsed.length + (x.order || 0);
-  out.sort((a, b) => a.order - b.order);
-  return { ...res, out, outAdded };
+  const out = rows.map(x => byId.get(x.id));
+  const present = new Set(rows.map(x => x.id));
+  for (const x of res.out) if (!present.has(x.id)) out.push(x);
+  out.forEach((x, i) => { x.order = i; });
+  return { ...res, out, outAdded, sourceConflicts };
 }
 
 const BUNDLE_RE = /https:\/\/s3\.zona\.media\/infographics\/wanted\/index-[\w-]+\.js(?:\.br|\.gz)?/;

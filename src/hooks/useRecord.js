@@ -1,27 +1,26 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { fetchChunk } from '../lib/api.js';
 
-/**
- * Поўны запіс па яго нумары ў індэксе (ленівая загрузка фрагмента). Індэкс і фрагменты звязаныя пазіцыяй,
- * таму калі сайт абнавіўся падчас сесіі (у адкрытай укладцы стары індэкс, а фрагмент ужо новы), id можа
- * не супасці — тады фрагмент бярэцца свежы, а калі і ён не той, вяртаецца { stale: true }: чужы запіс
- * (асабліва чужыя імя, дата нараджэння і адрас) не паказваецца ніколі.
- */
+export const SnapshotContext = createContext(null);
+
+/** Правяраем і версію фрагмента, і ID канкрэтнай карткі. Пры змене запісу хаваем стары вынік яшчэ да useEffect. */
 export function useRecord(i, chunkSize, id) {
-  const [rec, setRec] = useState(null);
+  const snapshot = useContext(SnapshotContext);
+  const [result, setResult] = useState(null);
   useEffect(() => {
+    if (!snapshot || !id) return;
     let alive = true;
-    setRec(null);
     const n = Math.floor(i / chunkSize), k = i % chunkSize;
-    fetchChunk(n)
-      .then((rows) => {
-        const r = rows[k];
-        if (!id || r?.id === id) return r;
-        return fetchChunk(n, true).then((fresh) => (fresh[k]?.id === id ? fresh[k] : { stale: true }));
+    const update = rec => { if (alive) setResult({ snapshot, id, rec }); };
+    fetchChunk(snapshot, n)
+      .then(async rows => {
+        if (rows[k]?.id === id) return rows[k];
+        const fresh = await fetchChunk(snapshot, n, true);
+        return fresh[k]?.id === id ? fresh[k] : { stale: true };
       })
-      .then((r) => alive && setRec(r ?? { stale: true }))
-      .catch((e) => alive && setRec({ error: e.message }));
+      .then(update)
+      .catch(error => update(error.message === 'Snapshot mismatch' ? { stale: true } : { error: error.message }));
     return () => { alive = false; };
-  }, [i, chunkSize, id]);
-  return rec;
+  }, [snapshot, i, chunkSize, id]);
+  return result?.snapshot === snapshot && result?.id === id ? result?.rec : null;
 }

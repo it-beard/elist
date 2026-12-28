@@ -13,7 +13,7 @@ import { idNormalize } from '../src/lib/identity.js';
 import { courtName, extractArticle } from '../src/lib/court.js';
 import { articlesLabel, personSeries } from '../src/lib/person.js';
 import { AGENCY_KEY, isIsoDate, personName, wantedTypeLabel } from '../src/lib/wanted.js';
-import { TERROR_MARK, similarBirth, terrorStatus, terrorTypeLabel } from '../src/lib/terror.js';
+import { TERROR_MARK, sameBirth, terrorStatus, terrorTypeLabel, validBirth } from '../src/lib/terror.js';
 
 export const CHUNK = 200;
 
@@ -36,8 +36,8 @@ export const DECIDER = { mvd: 'Решение МВД', kgb: 'Решение КГ
 // для фізічных асоб — група артыкулаў КК (гл. person.js): 1 групавыя дзеянні, 2 выказванні, 3 экстрэмізм, 4 пералік КДБ, 0 іншае;
 // для вышуку РФ — ведамства-ініцыятар (гл. wanted.js): 1 МУС, 2 КДК, 3 КДБ, 0 іншае/невядома.
 // У радок фізічнай асобы для пошуку трапляюць імя, транслітарацыя і дата нараджэння; «тып» — артыкулы КК (плюс словы
-// «террорист/тэрарыст», калі чалавек ёсць у пераліку КДБ), «суд» — суд з прысуду. Адрас, грамадзянства і статус —
-// толькі ў фрагменце (на картцы і старонцы запісу), у індэкс не ідуць. Запіс пераліку КДБ: імя, транслітарацыя, іншыя
+// «террорист/тэрарыст», калі чалавек ёсць у пераліку КДБ), «суд» — суд з прысуду. Грамадзянства толькі ў фрагменце.
+// Адрас і даведка не публікуюцца. Запіс пераліку КДБ: імя, транслітарацыя, іншыя
 // напісанні і дата нараджэння; «тып» — «Террорист (перечень КГБ) … ст. 289 УК»; дата — версія пераліку, у якой ён з’явіўся.
 // У радок вышуку РФ — імя, іншыя напісанні і год нараджэння; «тып» — «Розыск РФ по запросу МВД», «суд» — рэгіён ініцыятара;
 // дата — дакладная дата абвяшчэння ў вышук (прыблізная «да …» — толькі ў фрагменце); нацыянальнасць у індэкс не ідзе.
@@ -81,12 +81,12 @@ export function indexRow(x, { types, courts }) {
   }
   if (x.list === 'p') {
     return [
-      types.id(normalizeCompact(x.kgb ? `${articlesLabel(x.articles)} · ${TERROR_MARK}` : articlesLabel(x.articles))),
+      types.id(normalizeCompact(x.kgb ? [articlesLabel(x.articles), TERROR_MARK, articlesLabel(x.kgb.articles)].filter(Boolean).join(' · ') : articlesLabel(x.articles))),
       courts.id(normalizeCompact(x.court || '')),
       x.date || '',
       x.added || '',
       x.removed || '',
-      normalizeCompact([x.name, x.translit, x.birth].filter(Boolean).join('\n')),
+      normalizeCompact([x.name, x.translit, x.kgb?.translit, x.kgb?.aka, x.birth].filter(Boolean).join('\n')),
       x.id,
       PSER[personSeries(x.articles)] || 0,
       x.editOf || '',
@@ -125,82 +125,91 @@ export function indexRow(x, { types, courts }) {
 
 /**
  * Улівае пералік КДБ у спіс фізічных асоб: жывы запіс КДБ пра таго ж чалавека, што і жывы запіс пераліку МУС (тое ж
- * імя і тая ж дата нараджэння — з дакладнасцю да памылкі друку, гл. similarBirth), не паказваецца асобна: ён атрымлівае
+ * імя і тая ж поўная дата нараджэння, адназначная пара), не паказваецца асобна: ён атрымлівае
  * mergedInto (id запісу МУС; у пошуку такія радкі схаваныя, у «Новым» бачныя, а пастаянная спасылка вядзе на запіс
  * МУС), а запіс МУС — kgb з палямі пераліку КДБ (у фрагмент: пазнака «тэрарыст · КДБ» на картцы і палі на старонцы
  * запісу; у індэкс — словы для пошуку і 13-ы слот). Запіс КДБ без пары застаецца самастойным запісам спіса асоб
  * (серыя terror). Лічыцца пры кожнай зборцы — выбыў адзін з запісаў, сувязь знікае. db мяняецца на месцы; вяртае
- * колькасць уліных запісаў.
+ * колькасць уліных запісаў. У stats лічым супадзенні па імені без адназначнай пары, без персанальных даных.
  */
-export function foldTerror(db) {
-  const live = (x) => !x.removed && !x.replacedBy;
-  const byName = new Map();
+export function foldTerror(db, stats = {}) {
+  const people = new Map(), mvdNames = new Set();
+  Object.assign(stats, { ambiguous: 0, unmatchedBirth: 0 });
   for (const x of db) {
-    if (x.list !== 'p') continue;
-    delete x.kgb;
-    if (!live(x)) continue;
-    const k = idNormalize(x.name || '');
-    (byName.get(k) || byName.set(k, []).get(k)).push(x);
+    if (x.list === 'p') delete x.kgb;
+    else if (x.list === 't') delete x.mergedInto;
+    else continue;
+    if (x.removed || x.replacedBy || !x.name?.trim()) continue;
+    const name = idNormalize(x.name);
+    if (x.list === 'p') mvdNames.add(name);
+    const key = `${name}|${x.birth}`;
+    if (!people.has(key)) people.set(key, { name, p: [], t: [] });
+    people.get(key)[x.list].push(x);
   }
   let merged = 0;
-  for (const x of db) {
-    if (x.list !== 't') continue;
-    delete x.mergedInto;
-    if (!live(x)) continue;
-    const cands = byName.get(idNormalize(x.name || '')) || [];
-    const p = cands.find((c) => c.birth === x.birth) || cands.find((c) => similarBirth(c.birth, x.birth));
-    if (!p || p.kgb) continue;
+  for (const group of people.values()) {
+    if (!group.t.length || !mvdNames.has(group.name)) continue;
+    if (!group.p.length || !sameBirth(group.p[0].birth, group.t[0].birth)) {
+      stats.unmatchedBirth += group.t.length;
+      continue;
+    }
+    if (group.p.length !== 1 || group.t.length !== 1) {
+      stats.ambiguous += group.t.length;
+      continue;
+    }
+    const p = group.p[0], x = group.t[0];
     x.mergedInto = p.id;
     p.kgb = { id: x.id, num: x.num, basis: x.basis, articles: x.articles, status: terrorStatus(x.basis), since: x.since || '' };
+    if (x.aka) p.kgb.aka = x.aka;
+    if (x.translit && idNormalize(x.translit) !== idNormalize(p.translit || '')) p.kgb.translit = x.translit;
     merged++;
   }
   return merged;
 }
 
 /**
- * Крос-спасылкі паміж пералікам фізічных асоб МУС і базай вышуку РФ: той жа чалавек — тое ж імя (ці іншае напісанне
- * з базы вышуку) і той жа год нараджэння. Толькі паміж жывымі запісамі (без выдаленых і старых версій), каб подпіс
- * «таксама ў вышуку РФ» быў праўдзівы; пры змене стану наступная зборка пералічыць. Запісы пераліку КДБ без пары ў
- * пераліку МУС (гл. foldTerror; выклікаць пасля яго) звязваюцца так жа, як запісы МУС. Пішацца ў x.also — масіў id
- * запісаў другога спіса (у фрагмент, не ў індэкс). Вяртае колькасць звязаных пар. Чыстая функцыя, db мяняецца на месцы.
+ * Магчымае супадзенне паводле імя (ці яго варыянта з базы вышуку) і года нараджэння.
+ * Улічваем толькі актыўныя запісы без канфліктаў у крыніцы. У also — спасылкі ў абодва бакі.
+ * Для кожнай спасылкі з вышуку ў alsoSources захоўваем крыніцу запісу (p — МУС, t — КДБ).
  */
 export function linkLists(db) {
-  const live = (x) => !x.removed && !x.replacedBy;
-  const person = (x) => (x.list === 'p' || (x.list === 't' && !x.mergedInto)) && /\d{4}$/.test(x.birth || '');
-  const key = (name, year) => `${idNormalize(name || '')}|${year}`;
-  const add = (map, k, id) => { if (!map.has(k)) map.set(k, []); map.get(k).push(id); };
-  const wanted = new Map(), persons = new Map();
+  const live = (x) => !x.removed && !x.replacedBy && !x.sourceVariants;
+  const key = (name, year) => `${idNormalize(name)}|${year}`;
+  const persons = new Map();
   for (const x of db) {
-    if (!live(x)) continue;
-    if (x.list === 'w') for (const n of [x.name, ...(x.aliases || [])]) add(wanted, key(n, x.year), x.id);
-    if (person(x)) add(persons, key(x.name, x.birth.slice(-4)), x.id);
+    delete x.also;
+    delete x.alsoSources;
+    if (!live(x) || !['p', 't'].includes(x.list) || x.mergedInto || !x.name || !validBirth(x.birth)) continue;
+    const k = key(x.name, x.birth.slice(-4));
+    if (!persons.has(k)) persons.set(k, []);
+    persons.get(k).push(x);
   }
   let pairs = 0;
   for (const x of db) {
-    if (!live(x) || (x.list === 't' && x.mergedInto)) { delete x.also; continue; } // застарэлая сувязь запісу, які выбыў, не застаецца
-    let ids = [];
-    if (person(x)) ids = wanted.get(key(x.name, x.birth.slice(-4))) || [];
-    if (x.list === 'w') ids = [x.name, ...(x.aliases || [])].flatMap((n) => persons.get(key(n, x.year)) || []);
-    ids = [...new Set(ids)];
-    if (ids.length) { x.also = ids; if (x.list !== 'w') pairs += ids.length; } else delete x.also;
+    if (x.list !== 'w' || !live(x)) continue;
+    const matches = new Set([x.name, ...(x.aliases || [])].filter(Boolean).flatMap(n => persons.get(key(n, x.year)) || []));
+    for (const person of matches) {
+      (person.also ??= []).push(x.id);
+      (x.also ??= []).push(person.id);
+      (x.alsoSources ??= []).push(person.list);
+      pairs++;
+    }
   }
   return pairs;
 }
 
 /**
- * Поўны запіс для фрагмента: матэрыял — як раней; фарміраванне, фізічная асоба і вышук РФ — усе палі для карткі
- * і старонкі запісу. Даведка з пераліку асоб (info: «судзімасць не пагашана», «адбывае пакаранне») у фрагмент не
- * ідзе: МУС не абнаўляе яе ва ўжо апублікаваных частках, таму яна часта састарэлая — у базе застаецца, на сайце
- * не паказваецца. Замест яе — part: нумар .doc-часткі пераліку (адрасы частак — у меце, гл. publicMeta), і kgb —
+ * Поўны запіс для фрагмента. Адрас і даведку фізічных асоб не публікуем.
+ * Поле part — нумар .doc-часткі пераліку (адрасы частак у меце), kgb —
  * палі пераліку КДБ, калі чалавек ёсць і там (foldTerror). Запіс пераліку КДБ ідзе ў фрагмент як асоба (list 'p')
  * з пазнакай крыніцы src: 'kgb', станам справы (status) і mergedInto — id запісу МУС пра таго ж чалавека.
  */
 export const chunkRecord = (x) => (x.list === 'w'
-  ? { id: x.id, list: 'w', name: x.name, aliases: x.aliases, year: x.year, nationality: x.nationality, region: x.region, agency: x.agency, date: x.date, before: x.before, first: x.first, category: x.category, rf: x.rf, also: x.also }
+  ? { id: x.id, list: 'w', name: x.name, aliases: x.aliases, year: x.year, nationality: x.nationality, region: x.region, agency: x.agency, date: x.date, before: x.before, first: x.first, category: x.category, rf: x.rf, also: x.also, alsoSources: x.alsoSources, sourceVariants: x.sourceVariants }
   : x.list === 't'
-  ? { id: x.id, list: 'p', src: 'kgb', num: x.num, name: x.name, translit: x.translit, aka: x.aka, citizenship: x.citizenship, birth: x.birth, basis: x.basis, articles: x.articles, status: terrorStatus(x.basis), address: x.address, info: x.info, since: x.since, mergedInto: x.mergedInto, also: x.also }
+  ? { id: x.id, list: 'p', src: 'kgb', num: x.num, name: x.name, translit: x.translit, aka: x.aka, citizenship: x.citizenship, birth: x.birth, basis: x.basis, articles: x.articles, status: terrorStatus(x.basis), since: x.since, mergedInto: x.mergedInto, also: x.also }
   : x.list === 'p'
-  ? { id: x.id, list: 'p', num: x.num, name: x.name, translit: x.translit, citizenship: x.citizenship, birth: x.birth, basis: x.basis, articles: x.articles, included: x.included, date: x.date, address: x.address, part: x.part, kgb: x.kgb, also: x.also }
+  ? { id: x.id, list: 'p', num: x.num, name: x.name, translit: x.translit, citizenship: x.citizenship, birth: x.birth, basis: x.basis, articles: x.articles, included: x.included, date: x.date, part: x.part, kgb: x.kgb, also: x.also }
   : x.list === 'f'
     ? { id: x.id, list: 'f', kind: x.kind, name: x.name, alias: x.alias, links: x.links, address: x.address, basis: x.basis, decidedBy: x.decidedBy, date: x.date, included: x.included, info: x.info, logo: x.logo }
     : { id: x.id, type: x.type, name: x.name, court: x.court, order: x.order });
@@ -215,8 +224,14 @@ export const chunkRecord = (x) => (x.list === 'w'
 export function publicMeta(meta, fmeta = {}, pmeta = {}, wmeta = {}, tmeta = {}) {
   const strip = ({ sourcePage, sourceFile, sourceFiles, ...rest }) => rest; // eslint-disable-line no-unused-vars
   const pub = strip(meta), f = strip(fmeta), p = strip(pmeta), w = strip(wmeta), t = strip(tmeta);
-  const files = (pmeta.sourceFiles || []).filter((u) => typeof u === 'string' && /^https:\/\//.test(u));
-  if (files.length) p.files = files;
+  // Нумар часткі мусіць адпавядаць месцу ў масіве, нават калі асобная спасылка непублічная.
+  const files = (pmeta.sourceFiles || []).map(u => {
+    try {
+      const url = new URL(u);
+      return url.protocol === 'https:' && !url.username && !url.password ? url.origin + url.pathname : null;
+    } catch { return null; }
+  });
+  if (files.some(Boolean)) p.files = files;
   pub.formations = Object.keys(f).length ? f : null;
   pub.persons = Object.keys(p).length ? p : null;
   pub.wanted = Object.keys(w).length ? w : null;
@@ -231,13 +246,13 @@ export function feed(rows, meta, site) {
   // выпраўлены запіс захоўвае guid сваёй першай версіі — чытач стужак не паказвае яго як новы
   const editOf = new Map(rows.filter((x) => x.editOf).map((x) => [x.id, x.editOf]));
   const root = (id) => { let cur = id; for (let i = 0; i < 8 && editOf.has(cur); i++) cur = editOf.get(cur); return cur; };
-  const withAdded = rows.filter((x) => x.added && !x.removed);
-  const pick = (withAdded.length ? withAdded.sort((a, b) => b.added.localeCompare(a.added)) : rows.filter((x) => x.list === 'm').sort((a, b) => (b.date || '').localeCompare(a.date || ''))).slice(0, 100);
+  const withAdded = rows.filter((x) => x.added && !x.removed && !x.replacedBy && !x.sourceVariants);
+  const pick = (withAdded.length ? withAdded.sort((a, b) => b.added.localeCompare(a.added)) : rows.filter((x) => x.list === 'm' && !x.removed && !x.replacedBy).sort((a, b) => (b.date || '').localeCompare(a.date || ''))).slice(0, 100);
   const items = pick.map((x) => {
     const when = new Date(x.added || x.date || x.since || meta.updated).toUTCString();
     const title = (x.list === 'w' ? personName(x.name) : x.name).replace(/\s+/g, ' ').slice(0, 140);
     const category = x.list === 'w' ? 'Вышук РФ (база МУС РФ паводле Медыязоны)' : x.list === 't' ? 'Фізічная асоба (пералік КДБ — тэрарыстычная дзейнасць)' : x.list === 'p' ? 'Фізічная асоба (пералік МУС)' : x.list === 'f' ? 'Экстрэмісцкае фарміраванне (МУС/КДБ)' : x.type;
-    // фізічная асоба: транслітарацыя і падстава — без даты нараджэння і адраса (яны на старонцы запісу);
+    // фізічная асоба: транслітарацыя і падстава — без даты нараджэння і адраса;
     // пералік КДБ: падстава і версія пераліку, у якой запіс з’явіўся; хто ёсць і ў пераліку МУС — спасылка вядзе на запіс МУС;
     // вышук РФ: ведамства-ініцыятар, рэгіён і дата вышуку — без года нараджэння (ён на старонцы запісу)
     const body = x.list === 'w' ? [x.agency && `Па запыце: ${x.agency}${x.region ? `, ${x.region}` : ''}`, !x.agency && x.region, isIsoDate(x.date) ? `Абвешчаны ў вышук: ${x.date.split('-').reverse().join('.')}` : x.before && `У базе вышуку да ${x.before.split('-').reverse().join('.')}`].filter(Boolean).join('\n\n')

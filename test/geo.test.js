@@ -5,7 +5,7 @@ import path from 'node:path';
 import { FAQ, KEY_FACTS, SUMMARY, dataStats, fmtNum, siteFacts } from '../src/lib/faq.js';
 import { geo } from '../scripts/geo-plugin.mjs';
 import {
-  AI_BOTS, faqPage, llmsFullTxt, llmsTxt, notFoundPage, openSearchXml, robotsTxt, securityTxt, siteJsonLd, sitemapXml,
+  AI_BOTS, faqPage, inlineJson, llmsFullTxt, llmsTxt, notFoundPage, openSearchXml, robotsTxt, securityTxt, siteJsonLd, sitemapXml,
 } from '../scripts/geo.mjs';
 
 const SITE = 'https://elist.itbeard.com/';
@@ -22,6 +22,30 @@ describe('факты', () => {
   it('фарматуе лічбы і даты', () => {
     expect(fmtNum(5989)).toBe('5 989');
     expect(siteFacts(META).updatedStr).toBe('26.08.2026');
+  });
+  it('не прыпісвае дату няўдалай спробы звесткам МУС і КДБ', () => {
+    const checkedAt = '2026-12-28T15:00:00Z';
+    const f = siteFacts({
+      ...META, checkedAt,
+      sourceError: 'timeout', lastSuccessAt: '2026-12-27T06:43:15Z',
+      formations: { total: 377, checkedAt, updated: '2026-09-04', sourceError: 'timeout', lastSuccessAt: '2026-10-22T09:22:54Z' },
+      persons: { total: 6874, checkedAt, updated: '2026-09-25', sourceError: 'timeout' },
+      terror: { total: 740, checkedAt, sourceDate: '2026-11-10', availableDate: '2026-12-11', pendingImport: false },
+    });
+    expect(f.delayed).toBe(true);
+    expect(f.formationsUpdatedStr).toBe('22.10.2026');
+    expect(f.personsUpdatedStr).toBe('');
+    expect(f.sources.terror.pending).toBe(true);
+    for (const lang of ['be', 'en']) {
+      const keyFacts = KEY_FACTS[lang](f).map(([, value]) => value).join(' ');
+      const faq = FAQ[lang][0].a(f);
+      for (const text of [keyFacts, faq]) {
+        for (const day of ['27.12.2026', '22.10.2026', '04.09.2026', '25.09.2026', '10.11.2026', '11.12.2026']) expect(text).toContain(day);
+        expect(text).not.toMatch(/28\.12\.2026|timeout/);
+        expect(text).toContain(lang === 'be' ? 'чакаецца імпарт' : 'awaiting import');
+      }
+      expect(SUMMARY[lang](f)).toContain(lang === 'be' ? 'не гарантуе' : 'does not guarantee');
+    }
   });
   it('лічыць гады і долю інфармацыйнай прадукцыі', () => {
     const s = dataStats(DB);
@@ -66,7 +90,7 @@ describe('факты', () => {
     expect(f.wantedStr).toBe('6 680');
     expect(f.wantedUpdatedStr).toBe('07.09.2026');
     expect(f.wantedSourceStr).toBe('31.08.2026'); // дата файла Медыязоны, а не нашай праверкі
-    expect(siteFacts({ wanted: { total: 1, checked: '2026-09-07' } }).wantedSourceStr).toBe('07.09.2026'); // без sourceDate — дата праверкі
+    expect(siteFacts({ wanted: { total: 1, checked: '2026-09-07' } }).wantedSourceStr).toBe(''); // дата праверкі не замяняе дату файла
     for (const lang of ['be', 'en']) {
       expect(SUMMARY[lang](f)).toContain('6 680');
       expect(SUMMARY[lang](f)).toMatch(/Медыязон|Mediazona/);
@@ -103,14 +127,17 @@ describe('geo-плагін: фолбэк у #root для краўлераў бе
       const html = '<html><head><meta charset="utf-8">\n<meta name="description" content="x"></head><body><div id="root"></div></body></html>';
       // ctx.server — dev-рэжым: чытае meta з root і не дадае CSP, што тут і трэба
       const out = geo({ site: SITE, base: '/' }).transformIndexHtml.handler(html, { server: { config: { root } } });
-      expect(out).toContain('6 038 матэрыялаў · 377 фарміраванняў · 6 874 асоб · 6 680 у вышуку РФ · праверана 07.09.2026');
+      expect(out).toContain('6 038 матэрыялаў · 377 фарміраванняў · 6 874 асоб МУС · 6 680 у вышуку РФ');
+      expect(out).not.toContain('· праверана 07.09.2026');
       expect(out).toMatch(/<noscript>[\s\S]*<h2>[^<]*базе вышуку РФ[^<]*<\/h2>/);
       expect(out).toContain('content="Пошук па экстрэмісцкіх спісах Беларусі: 6 038 запісаў');
       expect(out).toContain('6 680 беларусаў у базе вышуку РФ (паводле Медыязоны)');
       expect(out).not.toMatch(/undefined|NaN/);
       // без дадатковых спісаў — адна лічба
       fs.writeFileSync(path.join(root, 'data', 'meta.json'), JSON.stringify({ total: 6038, updated: '2026-09-07' }));
-      expect(geo({ site: SITE, base: '/' }).transformIndexHtml.handler(html, { server: { config: { root } } })).toContain('6 038 запісаў · праверана 07.09.2026');
+      expect(geo({ site: SITE, base: '/' }).transformIndexHtml.handler(html, { server: { config: { root } } })).toContain('6 038 матэрыялаў');
+      fs.writeFileSync(path.join(root, 'data', 'meta.json'), '{');
+      expect(() => geo({ site: SITE, base: '/' }).transformIndexHtml.handler(html, { server: { config: { root } } })).toThrow();
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -173,12 +200,18 @@ describe('GEO-файлы', () => {
 });
 
 describe('Schema.org', () => {
+  it('пры ўстаўцы JSON-LD захоўвае тэкст і межы элемента', () => {
+    const value = { description: 'a </script> b' };
+    const text = inlineJson(value);
+    expect(text).not.toContain('<');
+    expect(JSON.parse(text)).toEqual(value);
+  });
   it('галоўная: WebSite з SearchAction, Dataset і WebApplication', () => {
     const g = siteJsonLd({ site: SITE, facts, lang: 'be' });
     const types = g['@graph'].map((n) => n['@type']);
     expect(types).toEqual(['WebSite', 'Dataset', 'WebApplication']);
     const site = g['@graph'][0];
-    expect(site.potentialAction.target.urlTemplate).toBe(`${SITE}?q={search_term_string}`);
+    expect(site.potentialAction.target.urlTemplate).toBe(`${SITE}#q={search_term_string}`);
     expect(g['@graph'][1].dateModified).toBe(META.updated);
     expect(() => JSON.parse(JSON.stringify(g))).not.toThrow();
   });
@@ -191,6 +224,7 @@ describe('Schema.org', () => {
       expect(faq.mainEntity[0].acceptedAnswer.text.length).toBeGreaterThan(120);
       expect(html).toContain(`<html lang="${lang}">`);
       expect(html).toContain(`<link rel="canonical" href="${SITE}${file}">`);
+      expect(html).toContain('<meta name="referrer" content="no-referrer">');
       expect(html).toContain('hreflang="en"');
       // тэкст мусіць быць у HTML, а не толькі ў JSON-LD — інакш цытаваць няма чаго
       expect(html.match(/<h2>/g).length).toBeGreaterThanOrEqual(FAQ[lang].length);
@@ -204,6 +238,7 @@ describe('дадатковыя файлы', () => {
     const l = llmsFullTxt({ site: SITE, facts: siteFacts(META), stats: dataStats(DB) });
     for (const lang of ['be', 'en']) for (const { q } of FAQ[lang]) expect(l).toContain(q);
     expect(l).toContain(`${SITE}data/index.json`);
+    expect(l).not.toContain('?q=');
     expect(l).not.toMatch(/undefined|NaN|\[object Object\]/);
     // поўны тэкст мусіць быць істотна большы за карту сайта
     expect(l.length).toBeGreaterThan(llmsTxt({ site: SITE, facts: siteFacts(META), stats: dataStats(DB) }).length);
@@ -217,6 +252,8 @@ describe('дадатковыя файлы', () => {
   });
   it('security.txt адпавядае RFC 9116', () => {
     const t = securityTxt({ site: SITE, now: new Date('2026-08-26T00:00:00Z') });
+    expect(t).toContain('Contact: https://github.com/it-beard/elist/security/advisories/new');
+    expect(t).not.toContain('/issues');
     expect(t).toMatch(/^Contact: https:\/\//m);
     expect(t).toMatch(/^Expires: 2027-08-26T00:00:00Z$/m);
     expect(t).toContain(`Canonical: ${SITE}.well-known/security.txt`);
@@ -224,6 +261,7 @@ describe('дадатковыя файлы', () => {
   });
   it('404.html не індэксуецца, але вядзе далей', () => {
     const h = notFoundPage({ site: SITE, base: '/' });
+    expect(h).toContain('<meta name="referrer" content="no-referrer">');
     expect(h).toContain('<meta name="robots" content="noindex, follow">');
     expect(h).toContain('href="/faq.html"');
     expect(h).toContain('href="/"');

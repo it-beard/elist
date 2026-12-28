@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { idNormalize } from '../src/lib/identity.js';
 import { levenshtein } from '../src/lib/fuzzy.js';
 import { extractArticles } from '../src/lib/person.js';
-import { UN_BASIS } from '../src/lib/terror.js';
+import { sameBirth, UN_BASIS } from '../src/lib/terror.js';
 import { excelDate } from './xlsx.mjs';
 import { mergeList, pairEdits } from './merge.mjs';
 
@@ -95,19 +95,15 @@ function similarName(a, b) {
   const max = Math.max(2, Math.round(Math.max(na.length, nb.length) * 0.15));
   return levenshtein(na, nb, max) <= max;
 }
-const sameName = (a, b) => idNormalize(a.name || '') === idNormalize(b.name || '');
-
-/** Праўка ў крыніцы, а не іншы чалавек: тая ж дата нараджэння і амаль тое ж імя, або тое ж імя і іншая дата. */
-export const isTerrorEdit = (oldRec, newRec) => (
-  (oldRec.birth === newRec.birth && similarName(oldRec, newRec))
-  || (oldRec.birth !== newRec.birth && Boolean(oldRec.birth) && sameName(oldRec, newRec))
-);
+/** Праўка імя пры супадзенні поўнай даты нараджэння. */
+export const isTerrorEdit = (oldRec, newRec) =>
+  sameBirth(oldRec.birth, newRec.birth) && similarName(oldRec, newRec);
 
 /** Пары [стары, новы] сярод зніклых і новых (гл. pairEdits у merge.mjs). */
 export const pairTerrorEdits = (removed, added) => pairEdits(removed, added, isTerrorEdit, MAX_PAIRS);
 
-/** Палі, змена якіх лічыцца праўкай існага запісу (нумар, транслітарацыя, адрас, дапоўненая падстава…). */
-const FIELDS = ['num', 'name', 'translit', 'aka', 'citizenship', 'birth', 'address', 'basis', 'articles', 'info'];
+/** Палі, змена якіх лічыцца праўкай існага запісу. Адрас і даведку не публікуем. */
+const FIELDS = ['num', 'name', 'translit', 'aka', 'citizenship', 'birth', 'basis', 'articles'];
 
 /**
  * Зліццё з базай — mergeList (merge.mjs) з палямі FIELDS і праўкамі isTerrorEdit: той жа id — праўка палёў моўчкі,

@@ -57,10 +57,11 @@ describe('chunkRecord', () => {
   it('фізічная асоба — палі карткі (без added/order); фарміраванне; матэрыял з order', () => {
     expect(chunkRecord(person)).toEqual({
       id: 'p1', list: 'p', num: 7, name: person.name, translit: person.translit, citizenship: person.citizenship, birth: person.birth,
-      basis: person.basis, articles: person.articles, included: person.included, date: person.date, address: person.address, part: 3,
+      basis: person.basis, articles: person.articles, included: person.included, date: person.date, part: 3,
     });
     // даведка з пераліку («судзімасць не пагашана») састарэлая ў старых частках — у фрагмент не ідзе
-    expect(chunkRecord(person).info).toBeUndefined();
+    expect(chunkRecord(person)).not.toHaveProperty('info');
+    expect(chunkRecord(person)).not.toHaveProperty('address');
     expect(chunkRecord(formation)).toEqual({
       id: 'f1', list: 'f', kind: 'formation', name: formation.name, alias: formation.alias, links: formation.links, address: '', basis: formation.basis,
       decidedBy: 'mvd', date: '2021-10-18', included: '2021-10-18', info: formation.info, logo: formation.logo,
@@ -84,6 +85,8 @@ describe('publicMeta', () => {
     expect(JSON.stringify(pub)).not.toMatch(/sourcePage|sourceFiles/);
     // лакальны запуск (file://) адрасоў не публікуе
     expect(publicMeta({ total: 1 }, {}, { total: 3, sourceFiles: ['file:///tmp/part1.doc'] }).persons).toEqual({ total: 3 });
+    const mixed = publicMeta({ total: 1 }, {}, { sourceFiles: ['file:///tmp/1.doc', 'https://mvd.test/2.doc?token=x', 'https://x:y@mvd.test/3.doc'] });
+    expect(mixed.persons.files).toEqual([null, 'https://mvd.test/2.doc', null]);
     expect(publicMeta({ total: 1 }, {}, {})).toEqual({ total: 1, formations: null, persons: null, wanted: null, terror: null });
     expect(publicMeta({ total: 1 }, { sourcePage: 'a' }, { sourceFiles: [] })).toEqual({ total: 1, formations: null, persons: null, wanted: null, terror: null });
     expect(publicMeta({ total: 1 })).toEqual({ total: 1, formations: null, persons: null, wanted: null, terror: null });
@@ -108,6 +111,17 @@ describe('feed (RSS)', () => {
     expect(xml).not.toContain('f1'); // без added — не ў стужцы
     expect(xml).toContain('<lastBuildDate>Sun, 06 Sep 2026 00:00:00 GMT</lastBuildDate>');
     expect(esc('a & <b> "c"')).toBe('a &amp; &lt;b&gt; &quot;c&quot;');
+  });
+  it('запіс з канфліктам, заменены ці выдалены не трапляе ў RSS', () => {
+    const rows = [
+      { ...material, replacedBy: edited.id }, edited,
+      { ...person, removed: '2026-09-06' },
+      { ...person, id: 'w1', list: 'w', sourceVariants: 2 },
+    ];
+    const x = feed(rows, { updated: '2026-09-06' }, SITE);
+    expect(x.match(/<item>/g)).toHaveLength(1);
+    expect(x).toContain('#/r/m1b</link>');
+    expect(x).toContain('<guid isPermaLink="false">m1</guid>');
   });
   it('без added — апошнія матэрыялы па даце рашэння', () => {
     const x = feed([{ ...material, added: null }, { ...person, added: null }], { updated: '2026-09-06' }, SITE);

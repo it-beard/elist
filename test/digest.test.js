@@ -136,3 +136,26 @@ describe('selectFresh', () => {
     expect(selectFresh(db, {}, '2026-09-06')).toEqual([]);
   });
 });
+
+describe('Заўсёды толькі апошняя версія актуальнага запісу', () => {
+  it('праўка да першай адпраўкі, некалькі праўкаў запар і выбыццё', () => {
+    const since = '2026-09-01';
+    const current = { ...material, id: 'm3', editOf: 'm2' };
+    const db = [
+      { ...material, replacedBy: 'm2' },
+      { ...material, id: 'm2', removed: since, replacedBy: 'm3', editOf: 'm1' },
+      current,
+      { ...person, removed: since },
+      { ...wanted, sourceVariants: 2 },
+      { ...formation, editOf: 'f1' },
+    ];
+    expect(selectFresh(db, {}, since)).toEqual([current]);
+    expect(selectFresh(db, { m1: since }, since)).toEqual([]);
+  });
+  it('нават доўгія звесткі і экранаваныя сімвалы не перапаўняюць паведамленне', () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...person, id: 'p' + i, name: '&'.repeat(250), court: '>'.repeat(4096) }));
+    const { ids, messages } = buildDigest(many, { site: SITE, totals: TOTALS });
+    expect(messages.every(m => m.length <= 3900)).toBe(true);
+    expect(ids.flat()).toEqual(many.map(x => x.id));
+  });
+});

@@ -14,83 +14,102 @@
  * Сеткавы збой паўтараецца (fetchRetry); калі не дапамагло — exit 1: джоб чырвоны, але даныя камітуюцца і сайт
  * публікуецца (data_ok у воркфлоў), а дайджэст дашле наступны запуск.
  */
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DATA_DIR, fetchRetry, netError, readJson } from './common.mjs';
+import { DATA_DIR, fetchRetry, readJson, runMain, validDay, writeJson } from './common.mjs';
 import { buildDigest, plural, selectFresh, shiftDays } from './digest.mjs';
 import { foldTerror } from './index-rows.mjs';
 
 const STATE_FILE = path.join(DATA_DIR, 'notified.json');
-const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID, adminChat = process.env.TELEGRAM_ADMIN_CHAT_ID;
-const SITE = (process.env.SITE_URL || 'https://elist.itbeard.com/').replace(/\/?$/, '/');
-const test = ['1', 'true'].includes(process.env.TELEGRAM_TEST);
-const WINDOW_DAYS = 7;   // як глыбока дабіраем незасланыя запісы
-const KEEP_DAYS = 60;    // як доўга трымаем адзнакі ў data/notified.json
+async function main() {
+  const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID, adminChat = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  const SITE = (process.env.SITE_URL || 'https://elist.itbeard.com/').replace(/\/?$/, '/');
+  const test = ['1', 'true'].includes(process.env.TELEGRAM_TEST);
+  const WINDOW_DAYS = 7;   // як глыбока дабіраем незасланыя запісы
+  const KEEP_DAYS = 60;    // як доўга трымаем адзнакі ў data/notified.json
 
-if (!token || !chat) { console.log('Telegram не наладжаны — прапускаю.'); process.exit(0); }
+  if (test && !/^[1-9]\d*$/.test(adminChat || '')) throw new Error('Для тэсту патрэбны прыватны адмін-чат');
+  if (!token || (!test && !chat)) { console.log('Telegram не наладжаны — прапускаю.'); return; }
 
-const materials = JSON.parse(await fs.readFile(path.join(DATA_DIR, 'materials.json'), 'utf8'));
-const formations = await readJson(path.join(DATA_DIR, 'formations.json'), []);
-const persons = await readJson(path.join(DATA_DIR, 'persons.json'), []);
-const wanted = await readJson(path.join(DATA_DIR, 'wanted.json'), []);
-const terror = await readJson(path.join(DATA_DIR, 'terror.json'), []);
-const db = [...materials.map((x) => ({ ...x, list: 'm' })), ...formations.map((x) => ({ ...x, list: 'f' })), ...persons.map((x) => ({ ...x, list: 'p' })), ...terror.map((x) => ({ ...x, list: 't' })), ...wanted.map((x) => ({ ...x, list: 'w' }))];
-// хто з пераліку КДБ ёсць і ў пераліку МУС — спасылка ў дайджэсце вядзе на запіс МУС, а ў суме па спісах ён лічыцца адзін раз
-const merged = foldTerror(db);
-const byId = new Map(db.map((x) => [x.id, x]));
-const live = (a) => a.filter((x) => !x.removed).length;
-const totals = { m: live(materials), f: live(formations), p: live(persons), t: live(terror), w: live(wanted) }; // памер кожнага спіса для шапкі
-totals.all = totals.m + totals.f + totals.p + totals.t + totals.w - merged;
-const sent = (await readJson(STATE_FILE, {})).sent || {};
-const today = new Date().toISOString().slice(0, 10);
-const since = shiftDays(today, -WINDOW_DAYS);
+  const materials = await readJson(path.join(DATA_DIR, 'materials.json'));
+  const formations = await readJson(path.join(DATA_DIR, 'formations.json'));
+  const persons = await readJson(path.join(DATA_DIR, 'persons.json'));
+  const wanted = await readJson(path.join(DATA_DIR, 'wanted.json'));
+  const terror = await readJson(path.join(DATA_DIR, 'terror.json'));
+  const db = [...materials.map((x) => ({ ...x, list: 'm' })), ...formations.map((x) => ({ ...x, list: 'f' })), ...persons.map((x) => ({ ...x, list: 'p' })), ...terror.map((x) => ({ ...x, list: 't' })), ...wanted.map((x) => ({ ...x, list: 'w' }))];
+  // хто з пераліку КДБ ёсць і ў пераліку МУС — спасылка ў дайджэсце вядзе на запіс МУС, а ў суме па спісах ён лічыцца адзін раз
+  const merged = foldTerror(db);
+  const byId = new Map(db.map((x) => [x.id, x]));
+  const live = (a) => a.filter((x) => !x.removed).length;
+  const totals = { m: live(materials), f: live(formations), p: live(persons), t: live(terror), w: live(wanted) }; // памер кожнага спіса для шапкі
+  totals.all = totals.m + totals.f + totals.p + totals.t + totals.w - merged;
+  const sent = checkedSent(await readJson(STATE_FILE));
+  const today = new Date().toISOString().slice(0, 10);
+  const since = shiftDays(today, -WINDOW_DAYS);
 
-// Пробны рэжым: заўсёды ўзор з апошніх запісаў, а не рэальныя новыя — інакш яны пайшлі б у канал двойчы.
-const fresh = test
-  ? [
-    ...materials.filter((x) => !x.removed).sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 3).map((x) => ({ ...x, list: 'm' })),
-    ...formations.filter((x) => !x.removed).slice(-1).map((x) => ({ ...x, list: 'f' })),
-    ...persons.filter((x) => !x.removed).slice(-1).map((x) => ({ ...x, list: 'p' })),
-    ...terror.filter((x) => !x.removed).slice(-1).map((x) => ({ ...x, list: 't' })),
-    ...wanted.filter((x) => !x.removed && x.date).slice(-1).map((x) => ({ ...x, list: 'w' })),
-  ]
-  : selectFresh(db, sent, since);
-if (!fresh.length) { console.log('Новых запісаў няма — паведамленне не патрэбнае.'); process.exit(0); }
-const target = test && adminChat ? adminChat : chat;
-const n = fresh.length;
-const { messages, ids } = buildDigest(fresh, { site: SITE, test, today, totals });
+  // Пробны рэжым: заўсёды ўзор з апошніх запісаў, а не рэальныя новыя — інакш яны пайшлі б у канал двойчы.
+  const fresh = test
+    ? [
+      ...materials.filter((x) => !x.removed).sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 3).map((x) => ({ ...x, list: 'm' })),
+      ...formations.filter((x) => !x.removed).slice(-1).map((x) => ({ ...x, list: 'f' })),
+      ...persons.filter((x) => !x.removed).slice(-1).map((x) => ({ ...x, list: 'p' })),
+      ...terror.filter((x) => !x.removed).slice(-1).map((x) => ({ ...x, list: 't' })),
+      ...wanted.filter((x) => !x.removed && x.date).slice(-1).map((x) => ({ ...x, list: 'w' })),
+    ]
+    : selectFresh(db, sent, since);
+  if (!fresh.length) { console.log('Новых запісаў няма — паведамленне не патрэбнае.'); return; }
+  const target = test ? adminChat : chat;
+  const n = fresh.length;
+  const { messages, ids } = buildDigest(fresh, { site: SITE, test, today, totals });
 
-/** Захаваць адзнакі пра адпраўку, адкінуўшы старыя (файл не расце бясконца). */
-async function saveState() {
-  if (test) return;
-  const keepFrom = shiftDays(today, -KEEP_DAYS);
-  const kept = Object.fromEntries(Object.entries(sent).filter(([, d]) => d >= keepFrom).sort());
-  await fs.writeFile(STATE_FILE, `${JSON.stringify({ sent: kept }, null, 2)}\n`);
-}
+  /** Захаваць адзнакі пра адпраўку, адкінуўшы старыя (файл не расце бясконца). */
+  async function saveState() {
+    const keepFrom = shiftDays(today, -KEEP_DAYS);
+    const kept = Object.fromEntries(Object.entries(sent).filter(([, d]) => d >= keepFrom).sort());
+    await writeJson(STATE_FILE, { sent: kept }, true);
+  }
 
-// ---------- адпраўка ----------
-let failed = null;
-try {
-  for (const [i, text] of messages.entries()) {
-    const r = await fetchRetry(`https://api.telegram.org/bot${token}/sendMessage`, {
+  await deliverDigest({ messages, ids }, {
+    sent, byId, today, test, saveState,
+    send: (text, i) => fetchRetry(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         chat_id: target, text, parse_mode: 'HTML',
         link_preview_options: { is_disabled: true },
         disable_notification: i > 0, // гук — толькі на першую частку
       }),
-    }, { label: 'Telegram' });
-    if (!r.ok) { failed = `HTTP ${r.status} ${await r.text()}`; break; }
+    }, { label: 'Telegram' }),
+  });
+  console.log(`Адпраўлена ў Telegram${test ? ' (тэст)' : ''}: ${n} ${plural(n, 'запіс', 'запісы', 'запісаў')}, ${messages.length} ${plural(messages.length, 'паведамленне', 'паведамленні', 'паведамленняў')}.`);
+}
+
+/** Адсутнасць гісторыі адпраўкі стварае рызыку паўторнай рассылкі. */
+export function checkedSent(state) {
+  const sent = state?.sent;
+  if (!sent || typeof sent !== 'object' || Array.isArray(sent) || !Object.keys(sent).length ||
+      Object.entries(sent).some(([id, date]) => !/^[0-9a-f]{12}$/.test(id) || !validDay(date))) {
+    throw new Error('Пашкоджана гісторыя адпраўкі ў notified.json');
+  }
+  return sent;
+}
+
+export async function deliverDigest({ messages, ids }, { sent, byId, today, test, send, saveState }) {
+  if (!messages.length || messages.length !== ids.length ||
+      ids.some(group => !group.length || group.some(id => !byId.has(id)))) {
+    throw new Error('Няправільная чарга дайджэсту');
+  }
+  for (const [i, text] of messages.entries()) {
+    const response = await send(text, i);
+    if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
+    const result = await response.json().catch(() => null);
+    if (result?.ok !== true) throw new Error('Telegram не пацвердзіў адпраўку');
+    if (test) continue;
     for (const id of ids[i]) {
       sent[id] = today;
-      const prev = byId.get(id)?.editOf; // папярэдняя версія выпраўленага запісу — таксама дасланая
+      const prev = byId.get(id)?.editOf;
       if (prev) sent[prev] = today;
     }
+    await saveState();
   }
-} catch (e) {
-  failed = netError(e);
-} finally {
-  await saveState(); // тое, што ўжо сышло, паўторна не пойдзе — і пры HTTP-памылцы, і пры сеткавым збоі
 }
-if (failed) { console.error(`Telegram: ${failed}`); process.exit(1); }
-console.log(`Адпраўлена ў Telegram${test ? ' (тэст)' : ''}: ${n} ${plural(n, 'запіс', 'запісы', 'запісаў')}, ${messages.length} ${plural(messages.length, 'паведамленне', 'паведамленні', 'паведамленняў')}.`);
+
+runMain(import.meta.url, main);

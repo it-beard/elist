@@ -11,13 +11,15 @@
  * бандл віджэта → імя файла даных. Першы імпарт: added = null для ўсіх — нічога не «новае», дайджэст маўчыць;
  * выключаныя ў крыніцы адразу пазначаюцца removed без даты (гл. mergeWanted).
  *
- * Лакальна: node scripts/update-wanted.mjs файл.json (сыры JSON крыніцы).
+ * Лакальна: WANTED_DATE=YYYY-MM-DD node scripts/update-wanted.mjs файл.json (сыры JSON крыніцы).
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { CACHE_DIR, DATA_DIR, FORCE, FormatError, UA, readJson, runMain, writeSourceError } from './common.mjs';
+import { CACHE_DIR, DATA_DIR, FORCE, FormatError, readLocal, readJson, runMain, writeSourceError, writeJson, sourceHosts, getSource, publicUrl, hash } from './common.mjs';
 import { findDataUrl, findWidgetBundle, mergeWanted, parseWanted } from './parse-wanted.mjs';
+
+import { checkDate, manualState } from './source-policy.mjs';
 
 const DB_FILE = path.join(DATA_DIR, 'wanted.json');
 const META_FILE = path.join(DATA_DIR, 'wanted-meta.json');
@@ -34,18 +36,17 @@ const localFile = process.argv[2];
 
 /** Цела адказу → тэкст: сервер аддае brotli/gzip з Content-Encoding (fetch распакоўвае сам), але на ўсякі выпадак — і сырыя. */
 export function decodeBody(buf) {
-  if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf).toString('utf8');
+  if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) return zlib.gunzipSync(buf, { maxOutputLength: 16_000_000 }).toString('utf8');
   const head = buf.subarray(0, 64).toString('utf8').trimStart();
   if (head.startsWith('[') || head.startsWith('{') || head.startsWith('(') || /^[\w"'/]/.test(head)) return buf.toString('utf8');
-  try { return zlib.brotliDecompressSync(buf).toString('utf8'); } catch { return buf.toString('utf8'); }
+  try { return zlib.brotliDecompressSync(buf, { maxOutputLength: 16_000_000 }).toString('utf8'); }
+  catch (e) { if (e.code === 'ERR_BUFFER_TOO_LARGE') throw e; return buf.toString('utf8'); }
 }
 
 async function fetchText(url) {
-  const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json, text/javascript, text/html' }, signal: AbortSignal.timeout(TIMEOUT) });
-  if (!res.ok) { const e = new Error(`HTTP ${res.status} (${url})`); e.status = res.status; throw e; }
-  const buf = Buffer.from(await res.arrayBuffer());
+  const hosts = sourceHosts('s3.zona.media', 'mediazonaby.com');
+  const { buf, res } = await getSource(url, { hosts, timeout: TIMEOUT, maxBytes: 16_000_000 });
   const modified = res.headers.get('last-modified');
-  console.log(`Спампавана: ${url} (${(buf.length / 1e6).toFixed(2)} MB, Last-Modified: ${modified || '?'})`);
   return { text: decodeBody(buf), modified };
 }
 
@@ -60,15 +61,15 @@ async function discover() {
 async function main() {
   let text, modified = null, sourceUrl = SOURCE_URL;
   if (localFile) {
-    text = decodeBody(await fs.readFile(localFile));
-    sourceUrl = `file://${path.resolve(localFile)}`;
+    text = decodeBody(await readLocal(localFile, 16_000_000));
+    sourceUrl = null;
   } else {
     try {
       try {
         ({ text, modified } = await fetchText(SOURCE_URL));
       } catch (e) {
         if (![403, 404].includes(e.status)) throw e;
-        console.warn(`Файл крыніцы не адказвае (${e.message}) — шукаю адрас праз старонку ${SOURCE_PAGE}`);
+        console.warn(`Файл крыніцы не адказвае (${e.message}) — шукаю адрас праз старонку Медыязоны`);
         sourceUrl = await discover();
         if (sourceUrl === SOURCE_URL) throw e;
         ({ text, modified } = await fetchText(sourceUrl));
@@ -81,7 +82,7 @@ async function main() {
     }
   }
   let data;
-  try { data = JSON.parse(text); } catch (e) { throw new FormatError(`файл спампаваны, але гэта не JSON: ${e.message}`); }
+  try { data = JSON.parse(text); } catch { throw new FormatError('Файл Медыязоны не з’яўляецца JSON'); }
   const stats = {};
   const parsed = parseWanted(data, stats);
   console.log(`Разабрана запісаў у крыніцы: ${parsed.length} (жывых ${parsed.length - stats.out}, выключаных ${stats.out}, без дакладнай даты ${stats.approx}, прапушчана ${stats.skipped})`);
@@ -91,30 +92,30 @@ async function main() {
   await fs.writeFile(path.join(CACHE_DIR, 'wanted.json'), text);
 
   await fs.mkdir(DATA_DIR, { recursive: true });
-  const db = await readJson(DB_FILE, []);
-  const { out, added, removed, edited, edits, initial, outAdded } = mergeWanted(db, parsed, { today, force: FORCE, maxAdded: MAX_ADDED });
-  for (const [old, rec] of edits) console.log(`Праўка запісу ${old.id} → ${rec.id}: ${rec.name}`);
-  await fs.writeFile(DB_FILE, JSON.stringify(out));
+  const db = await readJson(DB_FILE);
+  const { out, added, removed, edited, edits, initial, outAdded, restored, sourceConflicts } = mergeWanted(db, parsed, { today, force: FORCE, maxAdded: MAX_ADDED });
 
-  const meta = await readJson(META_FILE, {});
-  const sourceDate = modified && !Number.isNaN(Date.parse(modified)) ? new Date(modified).toISOString().slice(0, 10) : meta.sourceDate || null;
-  await fs.writeFile(META_FILE, JSON.stringify({
-    updated: added || removed || edited || edits.length || outAdded || !meta.updated ? today : meta.updated,
-    checked: today,
-    checkedAt: now,
-    sourceError: null,
-    sourcePage: SOURCE_PAGE,
-    sourceFile: sourceUrl,
+  const meta = await readJson(META_FILE);
+  const sourceDate = localFile ? process.env.WANTED_DATE :
+    (modified && Number.isFinite(Date.parse(modified)) ? new Date(modified).toISOString().slice(0, 10) : null);
+  checkDate(sourceDate, meta.sourceDate, today);
+  if (!localFile && meta.modified && Date.parse(modified) < Date.parse(meta.modified)) throw new FormatError('Састарэлы файл Медыязоны');
+  await writeJson(DB_FILE, out);
+  await writeJson(META_FILE, {
+    updated: added || removed || restored || edited || edits.length || outAdded || !meta.updated ? today : meta.updated,
+    ...manualState(meta, now, Boolean(localFile)),
+    sourcePage: publicUrl(SOURCE_PAGE), sourceFile: sourceUrl && publicUrl(sourceUrl),
+    modified, fileHash: hash(text),
     sourceDate,                    // дата файла Медыязоны (Last-Modified) — паказваецца ў шапцы побач з нашай праверкай
-    parse: stats,
+    parse: { ...stats, sourceConflicts, restored },
     total: out.filter((x) => !x.removed).length,
     removedTotal: out.filter((x) => x.removed).length,
     approx: out.filter((x) => !x.removed && !x.date).length,
     lastAdded: added && !initial ? today : meta.lastAdded || null,
     lastAddedCount: initial ? 0 : added || meta.lastAddedCount || 0,
-  }, null, 2));
+  }, true);
   console.log(`Вышук РФ: дададзена ${added}, выпраўлена ${edited + edits.length}, выключана/знікла ${removed}, выключаных без даты дададзена ${outAdded}, усяго ў базе ${out.length}${initial ? ' (першы імпарт — без пазнакі «новае»)' : ''}`);
 }
 
 // пры імпарце з тэстаў (decodeBody) нічога не запускаем; засцярога ці фармат — sourceError у меце і exit 1
-runMain(import.meta.url, main, { metaFile: META_FILE });
+runMain(import.meta.url, main, { metaFile: localFile ? null : META_FILE });

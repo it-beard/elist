@@ -7,10 +7,13 @@ import { UNDATED } from '../src/lib/wanted.js';
 // Поўныя запісы (фрагменты) па нумары ў індэксе — без сеткі: запіс вышуку з крос-спасылкай на асобу, выключаны
 // з прыблізнай датай, асоба з крос-спасылкай на вышук
 const RECORDS = {
-  0: { id: 'w1', list: 'w', name: 'АБАДОВСКАЯ ЮЛИЯ ЛЕОНИДОВНА', aliases: ['АБАДОВСКАЯ-ТЭСТ ЮЛИЯ'], year: 1993, nationality: 'БЕЛАРУСКА', region: 'Минская область', agency: 'МВД', date: '2024-07-16', before: '', first: '<2020', category: 'Полк Калиновского', rf: 'terr', also: ['p1'] },
+  0: { id: 'w1', list: 'w', name: 'АБАДОВСКАЯ ЮЛИЯ ЛЕОНИДОВНА', aliases: ['АБАДОВСКАЯ-ТЭСТ ЮЛИЯ'], year: 1993, nationality: 'БЕЛАРУСКА', region: 'Минская область', agency: 'МВД', date: '2024-07-16', before: '', first: '<2020', category: 'Полк Калиновского', rf: 'terr', also: ['p1'], alsoSources: ['p'] },
   1: { id: 'w2', list: 'w', name: 'АБЕЛЕВ НИКОЛАЙ НИКОЛАЕВИЧ', year: 1975, nationality: '', region: '', agency: '', date: '', before: '2026-05', first: '', category: '', rf: '' },
   2: { id: 'p1', list: 'p', num: 1, name: 'Абадовская Юлия Леонидовна', translit: 'ABADOUSKAYA YULIYA', citizenship: 'Республика Беларусь', birth: '01.02.1993', basis: 'Вступивший в законную силу приговор суда', articles: ['342'], included: '23.03.2022', date: '2022-03-23', address: '', info: 'Отбывает наказание', also: ['w1'] },
 };
+RECORDS[3] = { ...RECORDS[0], also: ['t1'], alsoSources: ['t'] };
+RECORDS[4] = { ...RECORDS[0], alsoSources: undefined };
+RECORDS[5] = { ...RECORDS[0], also: undefined, alsoSources: undefined, sourceVariants: 2 };
 vi.mock('../src/hooks/useRecord.js', () => ({ useRecord: (i) => RECORDS[i] ?? null }));
 
 const ITEMS = [
@@ -59,8 +62,13 @@ describe('рэндэр чацвёртага спіса — вышук РФ (SSR,
       expect(html).toContain('<svg class="ico"'); // значок справа — кнопка «скапіяваць спасылку»
       expect(html).toContain(`aria-label="${t.permalinkW}"`);
       expect(html).not.toContain('№');
-      expect(html).toContain(`href="#/r/p1">↔ ${t.alsoInPersons}</a>`);
+      expect(html).toContain(`href="#/r/p1">↔ ${t.possibleMvd}</a>`);
       expect(html).toContain('class="also"');
+      const card = i => render(lang, <ResultItem item={{ ...ITEMS[0], i }} tokens={[]} chunkSize={200} />);
+      expect(card(3)).toContain(`href="#/r/t1">↔ ${t.possibleKgb}</a>`);
+      expect(card(3)).not.toContain(t.possibleMvd);
+      expect(card(4)).toContain(t.possiblePerson);
+      expect(card(5)).toContain(t.wantedConflict);
     });
     it(`${lang}: выключаны з базы без даты — словы без «?», прыблізная дата «да …»; картка асобы са спасылкай на вышук`, () => {
       const gone = render(lang, <ResultItem item={ITEMS[1]} tokens={[]} chunkSize={200} />);
@@ -73,7 +81,7 @@ describe('рэндэр чацвёртага спіса — вышук РФ (SSR,
       expect(gone).toContain(t.wantedLabel('wother'));
       const person = render(lang, <ResultItem item={ITEMS[2]} tokens={[]} chunkSize={200} />);
       expect(person).toContain('class="item person"');
-      expect(person).toContain(`href="#/r/w1">↔ ${t.alsoInWanted}</a>`);
+      expect(person).toContain(`href="#/r/w1">↔ ${t.possibleWanted}</a>`);
     });
     it(`${lang}: старонка запісу вышуку — усе палі, ведамства словамі, стан, падказка, наступствы`, () => {
       const a = render(lang, <RecordPage id="w1" items={ITEMS} chunkSize={200} watch={watch} />);
@@ -109,13 +117,13 @@ describe('рэндэр чацвёртага спіса — вышук РФ (SSR,
       expect(head).not.toMatch(/undefined/);
       const { lists, latest } = listStamps(META, t, lang);
       expect(lists.map((x) => x.key)).toEqual(['m', 'p', 'w']);
-      expect(latest.key).toBe('w');
+      expect(latest.key).toBe('p');
       // дата файла Медыязоны — асобным радком толькі ў папове (sub), у бачны радок шапкі (value/latest) не трапляе
       expect(lists[2].sub).toBe(t.wantedSource('31.08.2026'));
       expect(lists[2].value).not.toContain('31.08.2026');
       expect(latest.value).not.toContain('31.08.2026');
       expect(head).not.toContain(t.wantedSource('31.08.2026'));
-      expect(lists[1].sub).toBe('');
+      expect(lists[1].sub).toBe(t.lastChanged('05.09.2026'));
       expect(listStamps({ wanted: { checkedAt: '2026-09-07T09:41:30.689Z' } }, t, lang).lists[0]).toMatchObject({ sub: '' });
       const stats = render(lang, <StatsPage items={ITEMS} initialList="w" />);
       expect(stats).not.toMatch(/undefined|NaN/);

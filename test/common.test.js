@@ -134,9 +134,10 @@ describe('fetchRetry / netError', () => {
 });
 
 describe('readJson / writeSourceError / runMain / FormatError', () => {
-  it('readJson — fallback, калі файла няма ці ён не JSON', async () => {
+  it('readJson — fallback толькі калі файла няма', async () => {
     expect(await readJson('/няма/такога.json', { a: 1 })).toEqual({ a: 1 });
-    expect(await readJson(new URL(import.meta.url).pathname, [])).toEqual([]);
+    await expect(readJson(new URL(import.meta.url).pathname, [])).rejects.toThrow('JSON');
+    await expect(readJson('/няма/такога.json')).rejects.toThrow('JSON');
   });
   it('writeSourceError дапісвае sourceError/checked/checkedAt/failingSince да існай меты; failingSince — дзень першага збою запар', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'elist-'));

@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { SnapshotContext } from './hooks/useRecord.js';
 import { useIndex } from './hooks/useIndex.js';
 import { useQuery } from './hooks/useQuery.js';
 import { useLocalStorage } from './hooks/useLocalStorage.js';
@@ -29,14 +30,13 @@ import { LINKS } from './lib/i18n.js';
 
 const SORTS = ['newest', 'oldest', 'source'];
 
-export default function App() {
+export default function App({ initialQuery }) {
   const { t, lang } = useLang();
-  const { status, error, meta, items, chunkSize, counts, reload, refreshing, refreshError, checkedAt } = useIndex();
+  const { status, error, meta, items, chunkSize, counts, reload, refreshing, refreshError, checkedAt, snapshot, stored, available, offline } = useIndex();
   const route = useHashRoute();
   const online = useOnline();
   const watch = useWatchlist(items);
-  // Запыт — у стане і history.state укладкі, не ў адрасным радку (гл. lib/entry.js).
-  const [query, setQuery] = useQuery();
+  const [query, setQuery] = useQuery(initialQuery);
   const [storedSort, setSort] = useLocalStorage('sort', 'newest');
   const sort = SORTS.includes(storedSort) ? storedSort : 'newest'; // сапсаванае значэнне ў localStorage — як па змаўчанні
   const [flags, setFlags] = useState({ any: false, list: '' }); // list: '' | 'm' | 'f' | 'p' | 'w' — усе / матэрыялы / фарміраванні / асобы / вышук РФ
@@ -88,8 +88,6 @@ export default function App() {
   };
   const clearAll = async () => {
     if (!confirm(t.clearAllConfirm)) return;
-    watch.clear();
-    setQuery('');
     await wipeBrowserData();
   };
   // Спасылка на запыт — толькі па просьбе (кнопка «Спасылка»): у адрасны радок запыт не пішацца.
@@ -109,8 +107,9 @@ export default function App() {
   const hasLists = lists.f || lists.p || lists.w;
 
   return (
-    <>
+    <SnapshotContext.Provider value={snapshot}>
       <Header meta={meta} online={online} onHelp={() => setHelp(true)} />
+      {offline && online && <div className="wrap"><p role="status" className="notice warn">{t.savedCopy}</p></div>}
       <HelpDialog open={help} onClose={() => setHelp(false)} />
       <Nav route={['new', 'r', 'stats'].includes(route.name) ? route.name : ''} newCount={newCount} />
       <main className="wrap">
@@ -120,7 +119,7 @@ export default function App() {
         {!['new', 'r', 'stats'].includes(route.name) && (
           <>
             <WatchPanel
-              watch={watch} meta={meta} refreshing={refreshing} refreshError={refreshError} checkedAt={checkedAt}
+              watch={watch} meta={meta} snapshot={snapshot} stored={stored} available={available} offline={offline || !online} refreshing={refreshing} refreshError={refreshError} checkedAt={checkedAt}
               onReload={reload} onOpen={openWatch} onClearAll={clearAll} visible={status === 'ready'}
               renderControls={(watchPanel) => (
                 <div className="search">
@@ -159,6 +158,6 @@ export default function App() {
           {' · '}<a href={LINKS.support} target="_blank" rel="noopener">{t.support}</a>
         </p>
       </footer>
-    </>
+    </SnapshotContext.Provider>
   );
 }

@@ -20,14 +20,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import WordExtractor from 'word-extractor';
 import {
-  CACHE_DIR, DATA_DIR, FORCE, FormatError, downloadBuffer, expectedLength, fetchPrerendered, findLinks, readJson, runMain, writeSourceError,
+  CACHE_DIR, DATA_DIR, FORCE, FormatError, downloadBuffer, expectedLength, findLinks, readJson, runMain, writeSourceError, writeJson, readLocal, publicUrl, errorText,
 } from './common.mjs';
 import { mergePersons, parsePersons } from './parse-persons.mjs';
 
+import { mvdHosts, mvdVersion, resolveMvd, withoutPrivateFields } from './source-policy.mjs';
+
 const DB_FILE = path.join(DATA_DIR, 'persons.json');
 const META_FILE = path.join(DATA_DIR, 'persons-meta.json');
-const SOURCE_PAGE = process.env.PERSONS_SOURCE || 'https://www.mvd.gov.by/ru/news/8642';
-const PAGE_TIMEOUT = 60_000, FILE_TIMEOUT = 180_000, RETRIES = 3;
+const FILE_TIMEOUT = 180_000, RETRIES = 3;
 const BUDGET = Number(process.env.PERSONS_BUDGET_MS) || 18 * 60_000; // на ўсе спампоўкі разам — менш за таймаўт джоба
 const MIN_TOTAL = 1000;     // менш — узятыя не тыя файлы ці змяніўся фармат
 const MIN_PART = 50;        // для ўсіх частак, акрамя апошняй: новая «Часть N» першыя тыдні законна маленькая
@@ -61,10 +62,14 @@ const failMeta = (message) => writeSourceError(META_FILE, message, now);
  * (пералік арганізацый ляжыць побач як .xlsx). Парадак — па нумары «Часть N» у подпісе, без нумара — як на старонцы.
  */
 export function findPersonDocs(html, pageUrl) {
-  const links = findLinks(html, pageUrl, /\.docx?$/i).filter((l) => /граждан|физическ/i.test(l.label));
+  const links = findLinks(html, pageUrl, /\.docx?(?:[?#]|$)/i).filter((l) => /граждан|физическ/i.test(l.label));
   const uniq = [...new Map(links.map((l) => [l.url, l])).values()];
   if (!uniq.length) throw new Error('На старонцы не знойдзена спасылак на .doc пераліку фізічных асоб');
   const part = (l) => { const m = l.label.match(/часть\s*(\d+)/i); return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER; };
+  const numbered = uniq.map(part).filter(n => n !== Number.MAX_SAFE_INTEGER).sort((a, b) => a - b);
+  if (numbered.length && (numbered.length !== uniq.length || numbered.some((n, i) => n !== i + 1))) {
+    throw new FormatError('Няпоўная або паўторная нумарацыя частак МУС');
+  }
   return uniq.sort((a, b) => part(a) - part(b) || a.i - b.i).map(({ url, label }) => ({ url, label }));
 }
 
@@ -99,18 +104,18 @@ async function download(url) {
     const left = remaining();
     if (left < 20_000) throw new Error(`вычарпаны ліміт часу на спампоўку (${Math.round(BUDGET / 60_000)} хв)`);
     try {
-      const { buf, res } = await downloadBuffer(url, { timeout: Math.min(FILE_TIMEOUT, left), minBytes: MIN_BYTES });
+      const { buf, res } = await downloadBuffer(url, { hosts: mvdHosts, timeout: Math.min(FILE_TIMEOUT, left), minBytes: MIN_BYTES });
       let doc;
       try { doc = await parseDoc(buf); } catch (e) {
-        if (expectedLength(res.headers) !== null) throw new FormatError(`файл спампаваны цалкам, але не разбіраецца (${url}): ${e.message}`);
+        if (expectedLength(res.headers) !== null) throw new FormatError(`файл спампаваны цалкам, але не разбіраецца: ${errorText(e)}`);
         throw e;
       }
-      console.log(`Разабрана запісаў: ${doc.items.length} (${url})`);
-      return { buf, ...doc };
+      console.log(`Разабрана запісаў: ${doc.items.length}`);
+      return { buf, res, ...doc };
     } catch (e) {
       if (e instanceof FormatError) throw e;
       lastErr = e;
-      console.warn(`Спроба ${attempt}/${RETRIES} не ўдалася (${url}): ${e.message}`);
+      console.warn(`Спроба ${attempt}/${RETRIES} не ўдалася: ${errorText(e)}`);
       if (attempt < RETRIES) await new Promise((r) => setTimeout(r, 5000 * attempt));
     }
   }
@@ -129,59 +134,63 @@ async function parseDoc(buf) {
 }
 
 async function main() {
-  let parts; // [{ url, label, items, stats, buf }]
-  if (localFiles.length) {
+  let parts, sourcePage, fallback;
+  const meta = await readJson(META_FILE);
+  const manual = Boolean(localFiles.length);
+  if (manual) {
     parts = [];
-    for (const f of localFiles) parts.push({ url: `file://${path.resolve(f)}`, ...(await parseDoc(await fs.readFile(f))) });
+    for (const f of localFiles) {
+      const buf = await readLocal(f);
+      parts.push({ buf, ...(await parseDoc(buf)) });
+    }
   } else {
     try {
-      const html = await fetchPrerendered(SOURCE_PAGE, { timeout: Math.min(PAGE_TIMEOUT, Math.max(1000, remaining())) });
-      const docs = findPersonDocs(html, SOURCE_PAGE);
-      console.log(`Частак пераліку на старонцы: ${docs.length}`);
-      parts = [];
-      for (const d of docs) parts.push({ url: d.url, label: d.label, ...(await download(d.url)) });
+      ({ files: parts, sourcePage, fallback } = await resolveMvd('persons', findPersonDocs, async docs => {
+        if (docs.length > 32) throw new FormatError('Занадта шмат частак пераліку');
+        const files = [];
+        for (const d of docs) files.push({ url: publicUrl(d.url), ...(await download(d.url)) });
+        return files;
+      }));
     } catch (e) {
-      if (e instanceof FormatError) throw e; // не сетка, а фармат файла: sourceError і exit 1 (runMain)
-      // Крыніца недаступная — база застаецца, сайт пакажа папярэджанне, адмін атрымае алерт пры змене стану.
+      if (e instanceof FormatError) throw e;
       await failMeta(e.message);
-      console.warn(`Крыніца пераліку фізічных асоб недаступная: ${e.message}. sourceError запісаны, база не зменена.`);
+      console.warn('Крыніца пераліку асоб МУС недаступная, база захавана.');
       return;
     }
   }
-  const meta = await readJson(META_FILE, {});
   const counts = parts.map((p) => p.items.length);
-  const parsed = parts.flatMap((p) => p.items);
+  const parsed = withoutPrivateFields(parts.flatMap((p) => p.items));
   console.log(`Разабрана запісаў у крыніцы: ${parsed.length} (${counts.join(' + ')})`);
   const problem = partsProblem(counts, meta.partCounts || [], { force: FORCE });
   if (problem) throw new Error(problem);
   const dupIds = parsed.length - new Set(parsed.map((x) => x.id)).size;
   if (dupIds) console.warn(`Увага: ${dupIds} запісаў з аднолькавым id (імя + дата нараджэння + дата ўключэння) — застаецца апошні`);
+  if (parts.some(p => p.stats.skipped || p.stats.unanchored || p.stats.leftover)) {
+    throw new FormatError('МУС — няпоўны разбор частак пераліку');
+  }
+  const db = withoutPrivateFields(await readJson(DB_FILE));
+  const version = mvdVersion({ db, parsed, fallback, kind: 'persons', meta, files: parts, now, manual });
   await fs.mkdir(CACHE_DIR, { recursive: true });
   await Promise.all(parts.map((p, i) => (p.buf ? fs.writeFile(path.join(CACHE_DIR, `persons-${i + 1}.doc`), p.buf) : null)));
 
   await fs.mkdir(DATA_DIR, { recursive: true });
-  const db = await readJson(DB_FILE, []);
-  const { out, added, removed, edited, edits, initial } = mergePersons(db, parsed, { today, force: FORCE, maxAdded: MAX_ADDED });
-  for (const [old, rec] of edits) console.log(`Праўка запісу ${old.id} → ${rec.id}: ${rec.name}`);
-  await fs.writeFile(DB_FILE, JSON.stringify(assignParts(out, parts)));
+  const { out, added, removed, restored, edited, edits, initial } = mergePersons(db, parsed, { today, force: FORCE, maxAdded: MAX_ADDED });
+  await writeJson(DB_FILE, assignParts(out, parts));
 
   const parse = parts.reduce((a, p) => { for (const k of Object.keys(p.stats || {})) a[k] = (a[k] || 0) + p.stats[k]; return a; }, {});
-  await fs.writeFile(META_FILE, JSON.stringify({
-    updated: added || removed || edited || edits.length || !meta.updated ? today : meta.updated,
-    checked: today,
-    checkedAt: now,
-    sourceError: null,
-    sourcePage: SOURCE_PAGE,
-    sourceFiles: parts.map((p) => p.url),
+  await writeJson(META_FILE, {
+    updated: added || removed || restored || edited || edits.length || !meta.updated ? today : meta.updated,
+    ...version, sourcePage: sourcePage || meta.sourcePage, fallback: fallback ?? meta.fallback ?? false,
+    sourceFiles: manual ? [] : parts.map(p => p.url),
     parts: parts.length,
     partCounts: counts,
     parse,
     total: out.filter((x) => !x.removed).length,
     lastAdded: added && !initial ? today : meta.lastAdded || null,
     lastAddedCount: initial ? 0 : added || meta.lastAddedCount || 0,
-  }, null, 2));
+  }, true);
   console.log(`Фізічныя асобы: дададзена ${added}, выпраўлена ${edited + edits.length}, знікла ${removed}, усяго ў базе ${out.length}${initial ? ' (першы імпарт — без пазнакі «новае»)' : ''}`);
 }
 
 // пры імпарце з тэстаў (findPersonDocs, partsProblem) нічога не запускаем; засцярога ці фармат — sourceError у меце і exit 1
-runMain(import.meta.url, main, { metaFile: META_FILE });
+runMain(import.meta.url, main, { metaFile: localFiles.length ? null : META_FILE });

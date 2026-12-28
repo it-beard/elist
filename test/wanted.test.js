@@ -130,7 +130,7 @@ describe('mergeWanted — зліццё з базай', () => {
     expect(r3).toMatchObject({ added: 0, removed: 0, edited: 0, outAdded: 0 });
     expect(r3.out.find((x) => x.name.startsWith('АБАДОВСКАЯ'))).toMatchObject({ region: 'Гомельская область', removed: '2026-09-08' });
   });
-  it('змена поля жывога запісу — праўка моўчкі; выпраўленае напісанне ці год — праўка, а не новы чалавек', () => {
+  it('змена поля жывога запісу — праўка моўчкі; праўка імя патрабуе супадзення года', () => {
     const db = clone(mergeWanted([], parsed(), { today }).out);
     const next = clone(SRC); next[2].r = 'Минск';
     const r = mergeWanted(db, parseWanted(next), { today: '2026-09-08' });
@@ -143,12 +143,12 @@ describe('mergeWanted — зліццё з базай', () => {
     const [[old, rec]] = e.edits;
     expect(rec).toMatchObject({ added: null, editOf: old.id, edited: '2026-09-08' });
     expect(old).toMatchObject({ removed: '2026-09-08', replacedBy: rec.id });
-    expect(isWantedEdit({ name: 'ИВАНОВ ИВАН', year: 1990 }, { name: 'ИВАНОВ ИВАН', year: 1991 })).toBe(true);
+    expect(isWantedEdit({ name: 'ИВАНОВ ИВАН', year: 1990 }, { name: 'ИВАНОВ ИВАН', year: 1991 })).toBe(false);
     expect(isWantedEdit({ name: 'ИВАНОВ ИВАН ИВАНОВИЧ', year: 1990 }, { name: 'ИВАНОВА ИВАН ИВАНОВИЧ', year: 1990 })).toBe(true);
     expect(isWantedEdit({ name: 'ИВАНОВ ИВАН', year: 1990 }, { name: 'ПЕТРОВ ПЕТР', year: 1990 })).toBe(false);
     expect(isWantedEdit({ name: 'ИВАНОВ ИВАН', year: 1990 }, { name: 'ИВАНОВА ИВАН', year: 1991 })).toBe(false);
   });
-  it('засцярогі: зашмат новых — памылка без force; масавае знікненне — памылка заўсёды; дублі id — застаецца апошні', () => {
+  it('засцярогі: зашмат новых — памылка без force; масавае знікненне — памылка заўсёды; супярэчлівыя дублі пазначаюцца', () => {
     const many = (n) => Array.from({ length: n }, (_, i) => ({ n: `ЧАЛАВЕК ${i} ТЭСТАВІЧ`, d: 1990, w: '2026-01-01' }));
     const db = clone(mergeWanted([], parseWanted(many(100)), { today }).out);
     expect(() => mergeWanted(clone(db), parseWanted(many(104)), { today, maxAdded: 3 })).toThrow(/4 новых запісаў/);
@@ -158,7 +158,24 @@ describe('mergeWanted — зліццё з базай', () => {
     expect(() => mergeWanted(clone(db), parseWanted(flipped), { today })).toThrow(/30 запісаў знікла/);
     const dup = mergeWanted([], parseWanted([...many(2), { n: 'ЧАЛАВЕК 1 ТЭСТАВІЧ', d: 1990, w: '2026-02-02', r: 'Россия' }]), { today });
     expect(dup.out).toHaveLength(2);
-    expect(dup.out.find((x) => x.name === 'ЧАЛАВЕК 1 ТЭСТАВІЧ')).toMatchObject({ region: 'Россия', date: '2026-02-02' });
+    expect(dup.sourceConflicts).toBe(1);
+    const conflict = dup.out.find(x => x.name === 'ЧАЛАВЕК 1 ТЭСТАВІЧ');
+    expect(conflict).toMatchObject({ region: '', date: '', sourceVariants: 2 });
+    expect(linkLists([{ ...conflict, list: 'w' }, { id: 'p', list: 'p', name: conflict.name, birth: '01.01.1990' }])).toBe(0);
+    const fixed = mergeWanted(dup.out, parseWanted(many(2)), { today });
+    expect(fixed.out[1]).not.toHaveProperty('sourceVariants');
+    expect(fixed.out[1].id).toBe(conflict.id);
+  });
+  it('аліясы, прыбраныя крыніцай, і парадак зніклых запісаў стабільныя пры паўторы', () => {
+    const src = parsed();
+    const db = mergeWanted([], src, { today }).out;
+    const reduced = src.slice(1).map(x => ({ ...x, aliases: undefined }));
+    const r1 = mergeWanted(db, reduced, { today });
+    const r2 = mergeWanted(r1.out, reduced, { today: '2026-09-09' });
+    expect(r1.out.at(-1).id).toBe(db[0].id);
+    expect(r1.out.find(x => x.id === src[2].id)).not.toHaveProperty('aliases');
+    expect(r2.edited).toBe(0);
+    expect(r2.out).toEqual(r1.out);
   });
 });
 

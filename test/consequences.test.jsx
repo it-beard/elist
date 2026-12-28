@@ -64,10 +64,6 @@ vi.mock('../src/hooks/useWatchlist.js', () => ({
   }),
 }));
 
-vi.mock('../src/hooks/useRecord.js', () => ({
-  useRecord: () => null,
-}));
-
 let App;
 beforeAll(async () => {
   globalThis.location = { href: 'https://elist.test/', hash: '', origin: 'https://elist.test', pathname: '/' };

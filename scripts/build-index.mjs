@@ -9,7 +9,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { dateWords } from '../src/lib/court.js';
-import { DATA_DIR, ROOT, readJson } from './common.mjs';
+import { ROOT } from './common.mjs';
+import { readDatabase } from './validate-data.mjs';
+import { writeSnapshot } from './snapshot.mjs';
 import { CHUNK, chunkRecord, dict, feed, foldTerror, indexRow, linkLists, publicMeta } from './index-rows.mjs';
 import { writeGeo } from './geo.mjs';
 
@@ -19,19 +21,15 @@ const SITE = (process.env.SITE_URL || 'https://elist.itbeard.com/').replace(/\/?
 // шлях, з якога аддаецца сайт (GitHub Pages праекта — падтэчка)
 const BASE = (process.env.BASE_PATH || '/').replace(/\/?$/, '/');
 
-const materials = JSON.parse(await fs.readFile(path.join(DATA_DIR, 'materials.json'), 'utf8'));
-const meta = JSON.parse(await fs.readFile(path.join(DATA_DIR, 'meta.json'), 'utf8'));
-// астатнія спісы неабавязковыя: без файлаў (свежы клон да першага абнаўлення) сайт працуе як раней
-const formations = await readJson(path.join(DATA_DIR, 'formations.json'), []);
-const fmeta = await readJson(path.join(DATA_DIR, 'formations-meta.json'), {});
-const persons = await readJson(path.join(DATA_DIR, 'persons.json'), []);
-const pmeta = await readJson(path.join(DATA_DIR, 'persons-meta.json'), {});
-const wanted = await readJson(path.join(DATA_DIR, 'wanted.json'), []);
-const wmeta = await readJson(path.join(DATA_DIR, 'wanted-meta.json'), {});
-const terror = await readJson(path.join(DATA_DIR, 'terror.json'), []);
-const tmeta = await readJson(path.join(DATA_DIR, 'terror-meta.json'), {});
+const {
+  materials: { data: materials, meta }, formations: { data: formations, meta: fmeta },
+  persons: { data: persons, meta: pmeta }, wanted: { data: wanted, meta: wmeta },
+  terror: { data: terror, meta: tmeta },
+} = await readDatabase();
 const db = [...materials.map((x) => ({ ...x, list: 'm' })), ...formations.map((x) => ({ ...x, list: 'f' })), ...persons.map((x) => ({ ...x, list: 'p' })), ...wanted.map((x) => ({ ...x, list: 'w' })), ...terror.map((x) => ({ ...x, list: 't' }))];
-const merged = foldTerror(db);
+const matching = {};
+const merged = foldTerror(db, matching);
+console.log(`Не злітыя супадзенні імёнаў МУС і КДБ: розныя або няпоўныя даты нараджэння — ${matching.unmatchedBirth}, некалькі кандыдатаў — ${matching.ambiguous}`);
 const linked = linkLists(db);
 const dicts = { types: dict(), courts: dict() };
 const items = db.map((x) => indexRow(x, dicts));
@@ -43,8 +41,15 @@ await fs.writeFile(path.join(OUT, 'index.json'), JSON.stringify({ chunk: CHUNK, 
 for (let c = 0; c * CHUNK < db.length; c++) {
   await fs.writeFile(path.join(OUT, 'chunks', `${c}.json`), JSON.stringify(db.slice(c * CHUNK, (c + 1) * CHUNK).map(chunkRecord)));
 }
+if (items.some((row, i) => row[6] !== db[i].id)) throw new Error('Памылка адпаведнасці індэкса базе');
+const byId = new Map(db.map(row => [row.id, row]));
+for (const row of db) {
+  if (row.also?.some(id => !byId.get(id)?.also?.includes(row.id))) throw new Error('Аднабаковая спасылка');
+  if (row.mergedInto && byId.get(row.mergedInto)?.birth !== row.birth) throw new Error('Розныя даты ў злітых запісах');
+}
 const pub = publicMeta(meta, fmeta, pmeta, wmeta, tmeta);
 await fs.writeFile(path.join(OUT, 'meta.json'), JSON.stringify(pub, null, 2));
+await writeSnapshot(OUT);
 await fs.writeFile(path.join(ROOT, 'public', 'feed.xml'), feed(db, meta, SITE));
 // GEO: robots.txt, llms.txt, sitemap.xml і статычныя FAQ-старонкі (статыстыка па гадах — толькі матэрыялы)
 const geoFiles = await writeGeo({ root: ROOT, site: SITE, base: BASE, db: materials, meta: pub });

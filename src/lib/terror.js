@@ -18,17 +18,15 @@ export const UN_BASIS = /санкционн|ООН|Совет[а-яё]* Безо
  */
 export const terrorStatus = (basis) => (/обвиня/i.test(basis || '') ? 'charged' : /приговор/i.test(basis || '') ? 'verdict' : 'other');
 
-/**
- * Тая ж дата нараджэння з дакладнасцю да памылкі друку ў адной з крыніц: роўныя, або супадаюць два з трох
- * складнікаў «дд.мм.гггг» (у пераліках сустракаюцца «11.07» замест «11.06» і год 2025 замест 1989).
- */
-export function similarBirth(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  const ma = a.match(/^(\d{2})\.(\d{2})\.(\d{4})$/), mb = b.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
-  if (!ma || !mb) return false;
-  return (ma[1] === mb[1]) + (ma[2] === mb[2]) + (ma[3] === mb[3]) >= 2;
+/** Поўная каляндарная дата з пераліку. */
+export function validBirth(birth) {
+  if (typeof birth !== 'string' || !/^\d{2}\.\d{2}\.\d{4}$/.test(birth)) return false;
+  const iso = birth.split('.').reverse().join('-');
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso;
 }
+
+export const sameBirth = (a, b) => a === b && validBirth(a);
 
 /**
  * Подпіс тыпу для індэкса запісу, якога няма ў пераліку МУС: шукаецца па словах «тэрарыст», «террорист»,
