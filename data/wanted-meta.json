@@ -1,8 +1,8 @@
 {
   "updated": "2026-12-28",
   "checked": "2026-12-28",
-  "checkedAt": "2026-12-28T16:51:18.700Z",
-  "lastSuccessAt": "2026-12-28T16:51:18.700Z",
+  "checkedAt": "2026-12-28T17:03:16.201Z",
+  "lastSuccessAt": "2026-12-28T17:03:16.201Z",
   "sourceError": null,
   "sourcePage": "https://mediazonaby.com/article/2026/08/26/wanted_all",
   "sourceFile": "https://s3.zona.media/infographics/wanted/data_bel.json.br",
@@ -15,7 +15,7 @@
     "out": 3129,
     "fresh": 101,
     "sourceConflicts": 1,
-    "restored": 1
+    "restored": 0
   },
   "total": 6758,
   "removedTotal": 3134,
