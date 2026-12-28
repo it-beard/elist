@@ -636,15 +636,26 @@ describe('КДБ — пацверджанне версіі', () => {
     expect(download).toHaveBeenCalledTimes(1);
   });
 
-  it('не дазваляе перасылку ў публічную групу, канал ці непацверджаны чат', async () => {
+  it('не дазваляе перасылку ў публічную групу ці непацверджаны чат', async () => {
     const group = { id: -10, type: 'supergroup' };
-    expect(await privateAdmin(' -10 ', async () => group)).toBe('-10');
-    for (const change of [{ id: -20 }, { username: 'test' }, { active_usernames: ['chat'] }, { linked_chat_id: 12 }, { type: 'channel' }]) {
+    expect(await privateAdmin(' -10 ', async () => group, '')).toBe('-10');
+    for (const change of [{ id: -20 }, { username: 'test' }, { active_usernames: ['chat'] }, { linked_chat_id: 12 }, { type: 'unknown' }]) {
       const call = vi.fn(async () => ({ ...group, ...change }));
       await expect(forwardFile(post, '-10', call)).rejects.toThrow();
       expect(call).toHaveBeenCalledTimes(1);
       expect(call.mock.calls[0][0]).toBe('getChat');
     }
+  });
+
+  it('адрознівае закрыты адмін-канал ад канала дайджэста', async () => {
+    const admin = { id: -10, type: 'channel' };
+    const chats = target => async (_, { chat_id }) => chat_id === '-10' ? admin : target;
+    expect(await privateAdmin('-10', chats({ id: -30 }), '@public')).toBe('-10');
+    for (const target of [admin, {}, { id: -30, linked_chat_id: -10 }]) {
+      await expect(privateAdmin('-10', chats(target), '@public')).rejects.toThrow();
+    }
+    await expect(privateAdmin('-10', chats({ id: -30 }), '')).rejects.toThrow();
+    await expect(privateAdmin('-10', async () => ({ ...admin, username: 'test' }), '@public')).rejects.toThrow();
   });
 
   it('адно нагадванне за тыдзень і асобнае паведамленне пра імпарт', () => {
