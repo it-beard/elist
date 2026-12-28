@@ -4,7 +4,7 @@
  * на паведамленні — scripts/digest.mjs; тут — файлы, пробны рэжым і адпраўка.
  * Патрабуе TELEGRAM_BOT_TOKEN і TELEGRAM_CHAT_ID; без іх проста выходзіць.
  * TELEGRAM_TEST=1 — пробнае паведамленне з узорам апошніх запісаў: у адмін-чат (TELEGRAM_ADMIN_CHAT_ID),
- * калі ён зададзены, інакш у канал. Рэальныя новыя запісы ў пробным рэжыме не кранаюцца і не пазначаюцца.
+ * толькі ў асабісты чат адміністратара. Рэальныя новыя запісы ў пробным рэжыме не кранаюцца і не пазначаюцца.
  *
  * Абарона ад дублёў: адпраўленыя id захоўваюцца ў data/notified.json (камітуецца ў рэпо).
  * Воркфлоў ходзіць двойчы на суткі, таму «новае за сёння» само па сабе не крытэрый —
@@ -12,7 +12,7 @@
  * дабіраецца пры наступным запуску, калі адпраўка ўпала. Выпраўлены ў крыніцы запіс (editOf)
  * не абвяшчаецца, калі яго папярэднюю версію ўжо дасылалі.
  * Сеткавы збой паўтараецца (fetchRetry); калі не дапамагло — exit 1: джоб чырвоны, але даныя камітуюцца і сайт
- * публікуецца (data_ok у воркфлоў), а дайджэст дашле наступны запуск.
+ * публікуецца (незалежная публікацыя), а дайджэст дашле наступны запуск.
  */
 import path from 'node:path';
 import { DATA_DIR, fetchRetry, readJson, runMain, validDay, writeJson } from './common.mjs';
@@ -21,7 +21,7 @@ import { foldTerror } from './index-rows.mjs';
 
 const STATE_FILE = path.join(DATA_DIR, 'notified.json');
 async function main() {
-  const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID, adminChat = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  const token = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID, adminChat = process.env.TELEGRAM_ADMIN_CHAT_ID?.trim();
   const SITE = (process.env.SITE_URL || 'https://elist.itbeard.com/').replace(/\/?$/, '/');
   const test = ['1', 'true'].includes(process.env.TELEGRAM_TEST);
   const WINDOW_DAYS = 7;   // як глыбока дабіраем незасланыя запісы

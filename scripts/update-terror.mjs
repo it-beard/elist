@@ -20,7 +20,7 @@ const PREVIEW_URL = `https://t.me/s/${CHANNEL}`;
 const SOURCE_URL = process.env.TERROR_SOURCE || '';
 const ENV_DATE = process.env.TERROR_DATE || '';
 const TG = { apiId: process.env.TELEGRAM_API_ID, apiHash: process.env.TELEGRAM_API_HASH, session: process.env.TELEGRAM_SESSION };
-const BOT = { token: process.env.TELEGRAM_BOT_TOKEN, admin: process.env.TELEGRAM_ADMIN_CHAT_ID };
+const BOT = { token: process.env.TELEGRAM_BOT_TOKEN, admin: process.env.TELEGRAM_ADMIN_CHAT_ID?.trim() };
 const PAGE_TIMEOUT = 20_000, FILE_TIMEOUT = 45_000, TG_LIMIT = 30;
 const MIN_TOTAL = 300;   // нацыянальных запісаў у пераліку — сотні; менш — узяты не той ліст ці змяніўся фармат
 const MAX_ADDED = Number(process.env.MAX_ADDED) || 100; // за адно абнаўленне КДБ дадае адзінкі-дзясяткі
@@ -83,7 +83,12 @@ async function botCall(method, body) {
     method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
   });
   const data = JSON.parse((await readBody(r, 2_000_000)).toString());
-  if (!r.ok || !data.ok) throw new Error(`Telegram ${method}: HTTP ${r.status}`.trim());
+  if (!r.ok || !data.ok) {
+    // Не пісаць у лог адрас запыту, ідэнтыфікатары чатаў ці адвольныя адказы API.
+    const reason = ['message to forward not found', 'chat not found', 'message can\'t be forwarded',
+      'bot is not a member', 'bot was blocked', 'not enough rights'].find(s => data.description?.toLowerCase().includes(s));
+    throw new Error('Telegram ' + method + ' HTTP ' + r.status + (reason ? ' — ' + reason : ''));
+  }
   return data.result;
 }
 
@@ -272,10 +277,23 @@ export async function pinnedFile(post, call = botCall, download = botFile) {
   return { buf: await download(doc.file_id), sourceUrl: 'https://t.me/' + CHANNEL + '/' + post.id, listDate: postDate(post) };
 }
 
+// Адмоўны ID можа належаць закрытай групе. Перад перасылкай правяраем чат праз API.
+export async function privateAdmin(admin, call = botCall) {
+  const id = String(admin || '').trim();
+  if (!/^-?[1-9]\d*$/.test(id)) throw new Error('Не зададзены лікавы ID адмін-чата');
+  const chat = await call('getChat', { chat_id: id });
+  if (String(chat?.id) !== id) throw new Error('Не пацверджаны адмін-чат');
+  if (chat.type === 'private') return id;
+  if (!['group', 'supergroup'].includes(chat.type) || chat.username ||
+      chat.active_usernames?.length || chat.linked_chat_id) throw new Error('Адмін-чат не з’яўляецца прыватным');
+  return id;
+}
+
 export async function forwardFile(post, admin, call = botCall, download = botFile) {
-  if (!/^[1-9]\d*$/.test(admin) || !Number.isSafeInteger(post?.id)) throw new Error('Патрэбны прыватны адмін-чат');
+  if (!Number.isSafeInteger(post?.id) || post.id <= 0) throw new Error('Няправільны нумар допісу');
+  const destination = await privateAdmin(admin, call);
   const message = await call('forwardMessage', {
-    chat_id: admin, from_chat_id: '@' + CHANNEL, message_id: post.id, disable_notification: true,
+    chat_id: destination, from_chat_id: '@' + CHANNEL, message_id: post.id, disable_notification: true,
   });
   const doc = message.document;
   if (!doc?.file_id || doc.file_size > MAX_BOT_FILE || !/\.xlsx$/i.test(doc.file_name || '') ||
@@ -295,6 +313,19 @@ export function inboxDate(name) {
 
 async function main() {
   let meta = await readJson(META_FILE);
+  if (localFile === '--verify-forward') {
+    if (process.env.KGB_FORWARD_TO_ADMIN !== 'true' || !BOT.token || !BOT.admin) {
+      throw new Error('Перасылка файла адміну не наладжаная');
+    }
+    const post = await latestChannelPost();
+    if (post?.id !== meta.availablePost || postDate(post) !== meta.sourceDate || !meta.fileHash) {
+      throw new Error('Праверка патрабуе імпартаванай версіі апошняга допісу');
+    }
+    const file = await forwardFile(post, BOT.admin);
+    if (hash(file.buf) !== meta.fileHash) throw new FormatError('Файл не супадае з версіяй у базе');
+    console.log('Файл з Bot API і файл у базе маюць аднолькавую кантрольную суму. Версія ' + meta.sourceDate);
+    return;
+  }
   if (localFile === '--inbox') {
     const dir = path.join(ROOT, 'inbox', 'terror');
     const names = (await fs.readdir(dir)).filter(n => !n.startsWith('.') && n.endsWith('.xlsx'));
@@ -388,6 +419,9 @@ async function main() {
       return;
     } catch (e) {
       failed = true;
+      if (label === 'Файл праз бота' && /^Telegram (forwardMessage|getFile|getChat) HTTP /.test(e.message)) {
+        console.warn(e.message);
+      }
       console.warn(label + ' — ' + (e instanceof FormatError ? 'файл адхілены' : 'не атрымалася загрузіць або праверыць файл'));
     }
   }

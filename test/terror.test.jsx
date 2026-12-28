@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { unzip, readXlsxSheets, xlsxModified, excelDate } from '../scripts/xlsx.mjs';
 import { birthText, isTerrorEdit, mergeTerror, parseTerror, splitTranslit, terrorId } from '../scripts/parse-terror.mjs';
-import { inboxDate, pinnedFile, forwardFile, previewStatus, officialFile, versionOf, botInboxFiles, downloadSource, isFreshPost, parseChannelPreview, parseListDate, pickPost, postDate } from '../scripts/update-terror.mjs';
+import { privateAdmin, inboxDate, pinnedFile, forwardFile, previewStatus, officialFile, versionOf, botInboxFiles, downloadSource, isFreshPost, parseChannelPreview, parseListDate, pickPost, postDate } from '../scripts/update-terror.mjs';
 import { CHUNK, chunkRecord, dict, feed, foldTerror, indexRow, linkLists, publicMeta } from '../scripts/index-rows.mjs';
 import { ICON, NAME, RANK, buildDigest, digestHeader, entry, selectFresh, subheader } from '../scripts/digest.mjs';
 import { sourceMessages } from '../scripts/alert-logic.mjs';
@@ -626,13 +626,25 @@ describe('КДБ — пацверджанне версіі', () => {
   });
 
   it('перасылка толькі ў прыватны чат з праверкай арыгінальнага допісу', async () => {
-    const call = vi.fn(async () => ({ document, forward_origin: { message_id: 85, chat: channel } }));
+    const call = vi.fn(async (method) => method === 'getChat'
+      ? { id: 1, type: 'private' } : { document, forward_origin: { message_id: 85, chat: channel } });
     const download = vi.fn(async () => Buffer.from('ok'));
-    await expect(forwardFile(post, '-1', call, download)).rejects.toThrow();
+    await expect(forwardFile(post, '@public', call, download)).rejects.toThrow();
     expect(call).not.toHaveBeenCalled();
     expect(await forwardFile(post, '1', call, download)).toMatchObject({ sourceUrl: 'https://t.me/KGB_BY_channel/85' });
     await expect(forwardFile({ ...post, id: 84 }, '1', call, download)).rejects.toThrow();
     expect(download).toHaveBeenCalledTimes(1);
+  });
+
+  it('не дазваляе перасылку ў публічную групу, канал ці непацверджаны чат', async () => {
+    const group = { id: -10, type: 'supergroup' };
+    expect(await privateAdmin(' -10 ', async () => group)).toBe('-10');
+    for (const change of [{ id: -20 }, { username: 'test' }, { active_usernames: ['chat'] }, { linked_chat_id: 12 }, { type: 'channel' }]) {
+      const call = vi.fn(async () => ({ ...group, ...change }));
+      await expect(forwardFile(post, '-10', call)).rejects.toThrow();
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(call.mock.calls[0][0]).toBe('getChat');
+    }
   });
 
   it('адно нагадванне за тыдзень і асобнае паведамленне пра імпарт', () => {
