@@ -277,15 +277,24 @@ export async function pinnedFile(post, call = botCall, download = botFile) {
   return { buf: await download(doc.file_id), sourceUrl: 'https://t.me/' + CHANNEL + '/' + post.id, listDate: postDate(post) };
 }
 
-// Адмоўны ID можа належаць закрытай групе. Перад перасылкай правяраем чат праз API.
-export async function privateAdmin(admin, call = botCall) {
+// Адмоўны ID можа належаць закрытай групе або закрытаму каналу. Перад перасылкай правяраем чат праз API.
+export async function privateAdmin(admin, call = botCall, digest = process.env.TELEGRAM_CHAT_ID) {
   const id = String(admin || '').trim();
   if (!/^-?[1-9]\d*$/.test(id)) throw new Error('Не зададзены лікавы ID адмін-чата');
   const chat = await call('getChat', { chat_id: id });
   if (String(chat?.id) !== id) throw new Error('Не пацверджаны адмін-чат');
   if (chat.type === 'private') return id;
-  if (!['group', 'supergroup'].includes(chat.type) || chat.username ||
-      chat.active_usernames?.length || chat.linked_chat_id) throw new Error('Адмін-чат не з’яўляецца прыватным');
+  if (!['group', 'supergroup', 'channel'].includes(chat.type)) throw new Error('Невядомы тып адмін-чата');
+  if (chat.username || chat.active_usernames?.length) throw new Error('Адмін-чат мае публічны адрас. Перасылка заблакаваная.');
+  if (chat.linked_chat_id) throw new Error('Адмін-чат звязаны з іншым чатам. Перасылка заблакаваная.');
+  // Закрыты канал адміністратара і канал публічнага дайджэста павінны быць рознымі.
+  if (chat.type === 'channel' || digest) {
+    if (!digest?.trim()) throw new Error('Нельга выключыць канал дайджэста');
+    const target = await call('getChat', { chat_id: digest.trim() });
+    if (!target?.id || String(target.id) === id || String(target.linked_chat_id) === id) {
+      throw new Error('Чат звязаны з дайджэстам. Перасылка заблакаваная.');
+    }
+  }
   return id;
 }
 

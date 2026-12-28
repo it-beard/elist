@@ -79,6 +79,7 @@ jobs:
           TELEGRAM_API_HASH: ${{ !inputs.verify_only && secrets.TELEGRAM_API_HASH || '' }}
           TELEGRAM_SESSION: ${{ !inputs.verify_only && secrets.TELEGRAM_SESSION || '' }}
           TELEGRAM_BOT_TOKEN: ${{ !inputs.verify_only && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ !inputs.verify_only && secrets.TELEGRAM_CHAT_ID || '' }}
           TELEGRAM_ADMIN_CHAT_ID: ${{ !inputs.verify_only && secrets.TELEGRAM_ADMIN_CHAT_ID || '' }}
       - name: Абнавіць іншыя чатыры спісы незалежна
         id: lists
