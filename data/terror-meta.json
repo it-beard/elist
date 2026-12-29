@@ -1,8 +1,8 @@
 {
   "updated": "2026-12-28",
   "checked": "2026-12-29",
-  "checkedAt": "2026-12-29T12:25:43.495Z",
-  "sourceError": null,
+  "checkedAt": "2026-12-29T22:13:14.018Z",
+  "sourceError": "Абвешчаны новы пералік КДБ, файл яшчэ не імпартаваны",
   "sourcePage": "https://www.kgb.by/ru/perechen-inf-ru/",
   "sourceFile": "https://t.me/KGB_BY_channel/85",
   "channel": "https://t.me/KGB_BY_channel",
@@ -19,10 +19,11 @@
   "lastAddedCount": 24,
   "importedAt": "2026-12-28T17:07:22.348Z",
   "lastSuccessAt": "2026-12-29T12:25:43.495Z",
-  "availableDate": "2026-12-11",
-  "availablePost": 85,
-  "pendingImport": false,
-  "previewCheckedAt": "2026-12-29T12:25:43.495Z",
+  "availableDate": "2026-12-22",
+  "availablePost": 86,
+  "pendingImport": true,
+  "previewCheckedAt": "2026-12-29T22:13:14.018Z",
   "fileHash": "7e9a0ed9275b7e154d7352befbe7bfe24f50dde9c7379b4698c7b94252e0340c",
-  "documentDate": "2026-12-11"
+  "documentDate": "2026-12-11",
+  "failingSince": "2026-12-29"
 }
