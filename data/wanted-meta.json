@@ -1,25 +1,25 @@
 {
-  "updated": "2026-12-31",
-  "checked": "2026-12-31",
-  "checkedAt": "2026-12-31T21:52:33.850Z",
-  "lastSuccessAt": "2026-12-31T21:52:33.850Z",
+  "updated": "2027-01-01",
+  "checked": "2027-01-01",
+  "checkedAt": "2027-01-01T12:44:24.244Z",
+  "lastSuccessAt": "2027-01-01T12:44:24.244Z",
   "sourceError": null,
   "sourcePage": "https://mediazonaby.com/article/2026/08/26/wanted_all",
   "sourceFile": "https://s3.zona.media/infographics/wanted/data_bel.json.br",
-  "modified": "Thu, 31 Dec 2026 18:26:00 GMT",
-  "fileHash": "c8153645c34ed6cdafce7a928472312f8ee2eae9fcfc4c1884409b86d51cbc31",
-  "sourceDate": "2026-12-31",
+  "modified": "Fri, 01 Jan 2027 12:08:08 GMT",
+  "fileHash": "696a09626a08bb8cce9c31a3cc895deb59dcdc4cb1b533fe4068f7ee67aa8c3f",
+  "sourceDate": "2027-01-01",
   "parse": {
     "skipped": 0,
     "approx": 3020,
-    "out": 3138,
+    "out": 3141,
     "fresh": 0,
     "sourceConflicts": 1,
     "restored": 1
   },
-  "total": 6770,
-  "removedTotal": 3143,
-  "approx": 597,
-  "lastAdded": "2026-12-30",
-  "lastAddedCount": 1
+  "total": 6769,
+  "removedTotal": 3146,
+  "approx": 596,
+  "lastAdded": "2027-01-01",
+  "lastAddedCount": 2
 }
